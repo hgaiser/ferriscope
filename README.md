@@ -38,9 +38,12 @@ There is no display, no modeset and no scanout, and no vblank. The session rate
 - **Output fill.** Clients keep their resolution and are scaled, aspect preserved
   and centred, to fill the output.
 - **HDR.** With `CompositorConfig::hdr`, `wp_color_management_v1` and
-  `frog_color_management_v1` are advertised. The pool follows the focused content:
-  10-bit PQ (`Abgr2101010`) or FP16 scRGB (`Abgr16161616f`). SDR cursor and
-  overlays are converted in a GLES shader.
+  `frog_color_management_v1` are advertised, and the WSI layer offers its own
+  HDR surface formats (not the driver's) and reports the colour space and
+  metadata, as in gamescope. A nested compositor's HDR plane subsurface that
+  covers its window counts as the window's content. The pool follows the
+  focused content: 10-bit PQ (`Abgr2101010`) or FP16 scRGB
+  (`Abgr16161616f`). SDR cursor and overlays are converted in a GLES shader.
 - **WSI.** `ferriscope_swapchain_v1` (native) and gamescope's
   `gamescope_xwayland` / `gamescope_swapchain_factory_v2` (compatibility) cover
   override surfaces, swapchain feedback, HDR metadata and present mode.
@@ -151,7 +154,8 @@ cargo run -p ferriscope -- --width 1280 --height 720 --xwayland -- vkcube
 | Pen input via `zwp_tablet_v2` (ferriscope extension) | `shell::pen` |
 | Steam on-screen keyboard (`gamescope_input_method`) | `ime` |
 | Colour / HDR metadata | `colour_meta` |
-| HDR content classification (WSI swapchain) | `hdr` |
+| Colour management protocols (`wp_color_management_v1`, frog) | `colour_management` |
+| HDR content classification (swapchain + protocols) | `hdr` |
 
 ## Copyright
 Gamescope's copyright (Valve Corporation and contributors)

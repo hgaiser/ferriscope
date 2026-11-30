@@ -29,11 +29,13 @@
 //!   (Steam-controlled focus).
 //! - **Output fill.** Clients keep their resolution and are scaled, aspect preserved
 //!   and centred, to fill the output.
-//! - **HDR.** With `CompositorConfig::hdr`, the WSI layer offers HDR surface formats
-//!   and reports the colour space and metadata, as in gamescope. No colour
-//!   management protocol is served. The pool follows the focused content:
-//!   10-bit PQ (`Abgr2101010`) or FP16 scRGB (`Abgr16161616f`). SDR cursor and
-//!   overlays are converted in a GLES shader.
+//! - **HDR.** With `CompositorConfig::hdr`, `wp_color_management_v1` and
+//!   `frog_color_management_v1` are advertised, and the WSI layer offers its own
+//!   HDR surface formats (not the driver's) and reports the colour space and
+//!   metadata, as in gamescope. A nested compositor's HDR plane subsurface that
+//!   covers its window counts as the window's content. The pool follows the
+//!   focused content: 10-bit PQ (`Abgr2101010`) or FP16 scRGB
+//!   (`Abgr16161616f`). SDR cursor and overlays are converted in a GLES shader.
 //! - **WSI.** `ferriscope_swapchain_v1` (native) and gamescope's
 //!   `gamescope_xwayland` / `gamescope_swapchain_factory_v2` (compatibility) cover
 //!   override surfaces, swapchain feedback, HDR metadata and present mode.

@@ -1,6 +1,11 @@
 //! The colour of what the compositor presents.
 
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::{
+	backend::renderer::utils::{RendererSurfaceStateUserData, SurfaceView},
+	reexports::wayland_server::protocol::wl_surface::WlSurface,
+	utils::{Logical, Point, Rectangle},
+	wayland::compositor::{SurfaceData, TraversalAction, with_surface_tree_downward},
+};
 
 use crate::{
 	colour_management::surface_colour,
@@ -14,7 +19,58 @@ use crate::{
 
 /// The colour a surface's client declared: the WSI swapchain's report combined
 /// with the colour management image description (see [`ContentColour::resolve`]).
+///
+/// When the surface itself is SDR, the first HDR surface of its subsurface tree
+/// that covers it decides: a nested compositor (gamescope) presents its planes
+/// in subsurfaces, each with its own image description, and declares nothing
+/// on its toplevel. A smaller HDR subsurface (a video in a window) leaves the
+/// window SDR: the window's own content is not converted to an HDR encoding.
 pub(in crate::shell) fn surface_content_colour(surface: &WlSurface) -> ContentColour {
+	let own = own_content_colour(surface);
+	if own.kind.is_hdr() {
+		return own;
+	}
+	let mut root = None;
+	// Collect first: the colour lookups lock the surface state the walk holds.
+	let mut mapped = Vec::new();
+	with_surface_tree_downward(
+		surface,
+		Point::<i32, Logical>::default(),
+		|_, states, parent| match view(states) {
+			Some(view) => TraversalAction::DoChildren(*parent + view.offset),
+			None => TraversalAction::SkipChildren,
+		},
+		|child, states, parent| {
+			let Some(view) = view(states) else {
+				return;
+			};
+			let rect = Rectangle::new(*parent + view.offset, view.dst);
+			if child == surface {
+				root = Some(rect);
+			} else {
+				mapped.push((child.clone(), rect));
+			}
+		},
+		|_, _, _| true,
+	);
+	mapped
+		.iter()
+		.filter(|(_, rect)| root.is_none_or(|root| rect.contains_rect(root)))
+		.map(|(child, _)| own_content_colour(child))
+		.find(|colour| colour.kind.is_hdr())
+		.unwrap_or(own)
+}
+
+/// The view of a surface with a buffer, `None` while it is unmapped.
+fn view(states: &SurfaceData) -> Option<SurfaceView> {
+	let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+	let data = data.lock().unwrap();
+	data.buffer()?;
+	data.view()
+}
+
+/// The colour declared on `surface` alone.
+fn own_content_colour(surface: &WlSurface) -> ContentColour {
 	ContentColour::resolve(swapchain::swapchain_feedback(surface).as_ref(), surface_colour(surface))
 }
 

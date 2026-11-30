@@ -46,7 +46,10 @@ use smithay::{
 use wayland_client::{
 	Connection, Dispatch, QueueHandle, delegate_noop,
 	globals::{GlobalList, GlobalListContents, registry_queue_init},
-	protocol::{wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
+	protocol::{
+		wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor,
+		wl_subsurface, wl_surface,
+	},
 };
 use wayland_protocols::{
 	wp::color_management::v1::client::{
@@ -383,24 +386,15 @@ impl Client {
 				.colour_surface
 				.get_or_insert_with(|| manager.get_surface(&self.surface, &qh, ()))
 				.clone();
-			let creator = manager.create_parametric_creator(&qh, ());
-			match declare {
+			let description = match declare {
 				Declare::WpScRgb => {
+					let creator = manager.create_parametric_creator(&qh, ());
 					creator.set_tf_named(WpTransferFunction::ExtLinear);
 					creator.set_primaries_named(Primaries::Srgb);
+					creator.create(&qh, ())
 				},
-				_ => {
-					creator.set_tf_named(WpTransferFunction::St2084Pq);
-					creator.set_primaries_named(Primaries::Bt2020);
-					creator.set_mastering_display_primaries(
-						708_000, 292_000, 170_000, 797_000, 131_000, 46_000, 312_700, 329_000,
-					);
-					creator.set_mastering_luminance(50, 1000);
-					creator.set_max_cll(900);
-					creator.set_max_fall(300);
-				},
-			}
-			let description = creator.create(&qh, ());
+				_ => pq_description(&manager, &qh),
+			};
 			colour_surface.set_image_description(&description, RenderIntent::Perceptual);
 		}
 		if declare == Declare::FrogPq {
@@ -436,6 +430,46 @@ impl Client {
 				frog.destroy();
 			}
 		}
+	}
+
+	/// Add a `width` x `height` subsurface at the toplevel's origin that
+	/// declares HDR10 PQ and shows the `Abgr2101010` `word`, as nested
+	/// gamescope presents its planes, and commit both surfaces.
+	fn present_pq_subsurface(&mut self, word: u32, width: u32, height: u32) {
+		let qh = self.qh();
+		let compositor: wl_compositor::WlCompositor = self.globals.bind(&qh, 1..=4, ()).expect("wl_compositor");
+		let subcompositor: wl_subcompositor::WlSubcompositor =
+			self.globals.bind(&qh, 1..=1, ()).expect("wl_subcompositor");
+		let manager: WpColorManagerV1 = self.globals.bind(&qh, 1..=3, ()).expect("wp_color_manager_v1");
+		let child = compositor.create_surface(&qh, ());
+		let subsurface = subcompositor.get_subsurface(&child, &self.surface, &qh, ());
+		subsurface.set_position(0, 0);
+		manager
+			.get_surface(&child, &qh, ())
+			.set_image_description(&pq_description(&manager, &qh), RenderIntent::Perceptual);
+
+		let stride = width as usize * 4;
+		let size = stride * height as usize;
+		let fd = memfd(size);
+		fill(&fd, size, &word.to_le_bytes());
+		let pool = self.shm().create_pool(fd.as_fd(), size as i32, &qh, ());
+		let buffer = pool.create_buffer(
+			0,
+			width as i32,
+			height as i32,
+			stride as i32,
+			wl_shm::Format::Abgr2101010,
+			&qh,
+			(),
+		);
+		child.attach(Some(&buffer), 0, 0);
+		child.damage_buffer(0, 0, width as i32, height as i32);
+		child.commit();
+		// A synchronized subsurface's state applies with its parent's commit.
+		self.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+		self.surface.commit();
+		self.keep.push((pool, buffer));
+		self.roundtrip();
 	}
 
 	/// Attach a uniform `width` x `height` buffer of `format` filled with
@@ -532,6 +566,19 @@ impl Client {
 	fn shm(&self) -> wl_shm::WlShm {
 		self.globals.bind(&self.qh(), 1..=1, ()).expect("wl_shm")
 	}
+}
+
+/// An HDR10 PQ image description with mastering metadata (max 1000 nits,
+/// max CLL 900, max FALL 300).
+fn pq_description(manager: &WpColorManagerV1, qh: &QueueHandle<State>) -> WpImageDescriptionV1 {
+	let creator = manager.create_parametric_creator(qh, ());
+	creator.set_tf_named(WpTransferFunction::St2084Pq);
+	creator.set_primaries_named(Primaries::Bt2020);
+	creator.set_mastering_display_primaries(708_000, 292_000, 170_000, 797_000, 131_000, 46_000, 312_700, 329_000);
+	creator.set_mastering_luminance(50, 1000);
+	creator.set_max_cll(900);
+	creator.set_max_fall(300);
+	creator.create(qh, ())
 }
 
 fn memfd(size: usize) -> OwnedFd {
@@ -645,6 +692,8 @@ delegate_noop!(State: ignore zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(State: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(State: ignore WpColorManagerV1);
 delegate_noop!(State: ignore WpColorManagementSurfaceV1);
 delegate_noop!(State: ignore WpImageDescriptionCreatorParamsV1);
@@ -879,6 +928,90 @@ fn an_hdr_game_dmabuf_is_passed_through_with_its_metadata() {
 	assert_eq!(colour.mastering.expect("mastering metadata").max_luminance, 1000.0);
 	let light = colour.content_light.expect("content light level");
 	assert_eq!((light.max_cll, light.max_fall), (900, 300));
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn an_hdr_xrgb2101010_dmabuf_is_composited_with_its_colour() {
+	// What a game gets for `A2R10G10B10_UNORM_PACK32`: the passthrough does not
+	// take it, so it is drawn into the 10-bit pool.
+	let session = Session::start(true);
+	let mut reader = Reader::new();
+	let mut client = session.client();
+	client.declare(Declare::WpPq);
+	// The renderer cannot draw into Xrgb2101010: clear an Xbgr2101010 buffer
+	// with red and blue swapped and describe the same memory as Xrgb2101010.
+	let xbgr = dmabuf_cleared_to(&mut reader.renderer, unorm10(768, 256, 512));
+	let mut builder = Dmabuf::builder(
+		xbgr.size(),
+		SmithayFourcc::Xrgb2101010,
+		xbgr.format().modifier,
+		xbgr.flags(),
+	);
+	for ((fd, offset), stride) in xbgr.handles().zip(xbgr.offsets()).zip(xbgr.strides()) {
+		builder.add_plane(fd.try_clone_to_owned().expect("dup the plane fd"), offset, stride);
+	}
+	let buffer = builder.build().expect("an Xrgb2101010 dmabuf");
+	client.present_dmabuf(&buffer);
+
+	let (colour, frame) = session.frame_where(|dmabuf| dmabuf.dmabuf.format().code == Fourcc::Abgr2101010);
+	assert_eq!(colour.transfer, TransferFunction::Pq);
+	let centre = pixel(&reader.read(&frame), WIDTH as usize / 2, HEIGHT as usize / 2);
+	assert!(
+		close(centre, unorm10(512, 256, 768), 1.0 / 1023.0),
+		"centre pixel is {centre:?}"
+	);
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn an_hdr_subsurface_that_covers_the_window_switches_the_pool() {
+	// Nested gamescope: the toplevel declares nothing, its plane subsurface
+	// declares PQ.
+	let session = Session::start(true);
+	let mut reader = Reader::new();
+	let mut client = session.client();
+	client.present(wl_shm::Format::Argb8888, &SDR_PIXEL, WIDTH, HEIGHT);
+	session.frame_where(|dmabuf| dmabuf.dmabuf.format().code == Fourcc::Abgr8888);
+
+	client.present_pq_subsurface(abgr2101010(512, 256, 768, 3), WIDTH, HEIGHT);
+	let (colour, frame) = session.frame_where(|dmabuf| dmabuf.dmabuf.format().code == Fourcc::Abgr2101010);
+	assert_eq!(colour.transfer, TransferFunction::Pq);
+	assert_eq!(colour.content_light.expect("content light level").max_cll, 900);
+	let centre = pixel(&reader.read(&frame), WIDTH as usize / 2, HEIGHT as usize / 2);
+	assert!(
+		close(centre, unorm10(512, 256, 768), 0.001),
+		"centre pixel is {centre:?}"
+	);
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn a_small_hdr_subsurface_leaves_the_pool_sdr() {
+	// An HDR video in a corner of an SDR window: the window stays SDR.
+	let session = Session::start(true);
+	let mut reader = Reader::new();
+	let mut client = session.client();
+	client.present(wl_shm::Format::Argb8888, &SDR_PIXEL, WIDTH, HEIGHT);
+	session.frame_where(|dmabuf| dmabuf.dmabuf.format().code == Fourcc::Abgr8888);
+
+	client.present_pq_subsurface(abgr2101010(512, 256, 768, 3), WIDTH / 4, HEIGHT / 4);
+	// The first frame that shows the subsurface.
+	let deadline = Instant::now() + FRAME_TIMEOUT;
+	loop {
+		assert!(Instant::now() < deadline, "the subsurface was never drawn");
+		let (colour, frame) = session.frame_where(|_| true);
+		assert_eq!(
+			frame.dmabuf.format().code,
+			Fourcc::Abgr8888,
+			"the pool switched for a small subsurface"
+		);
+		assert!(is_sdr(&colour), "a small subsurface made the frame {colour:?}");
+		let corner = pixel(&reader.read(&frame), 2, 2);
+		if !close(corner, [192.0 / 255.0, 128.0 / 255.0, 64.0 / 255.0, 1.0], 0.02) {
+			break;
+		}
+	}
 }
 
 #[test]
