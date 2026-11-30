@@ -71,6 +71,71 @@ pub unsafe fn append_extra<T: Copy>(
 	}
 }
 
+/// Whether the layer passes on a surface format the driver offers: sRGB and
+/// pass-through, what the driver offers without colour management.
+///
+/// With ferriscope's `wp_color_management_v1` the driver's Wayland WSI also
+/// offers HDR colour spaces of its own, and NVIDIA lists `A2R10G10B10` HDR10
+/// ahead of `A2B10G10R10`. Games made for DXGI, which only knows
+/// `R10G10B10A2` (= `A2B10G10R10`), take the first HDR10 format and write it as
+/// a storage image, which NVIDIA does not support for `A2R10G10B10`: the frames
+/// came out black (Indiana Jones and the Great Circle). The layer offers its
+/// own HDR formats instead, as gamescope's layer does.
+pub fn keep_driver_colour_space(space: ColorSpaceKHR) -> bool {
+	matches!(space, ColorSpaceKHR::SRGB_NONLINEAR | ColorSpaceKHR::PASS_THROUGH_EXT)
+}
+
+/// Run a Vulkan two-call enumeration (`call`), keep the driver's items that
+/// `keep` accepts, add `extra` and write the result to `count` / `out`.
+///
+/// `blank` initialises the driver's items before the call (for structures with
+/// an `sType`); `assign` copies an item into the caller's array, so it can
+/// keep the caller's `pNext` chain.
+///
+/// # Safety
+///
+/// `count` must be valid, and `out` null or valid for `*count` elements.
+pub unsafe fn filter_and_append<T: Copy>(
+	extra: &[T],
+	blank: T,
+	keep: impl Fn(&T) -> bool,
+	assign: impl Fn(&mut T, &T),
+	count: *mut u32,
+	out: *mut T,
+	call: impl Fn(*mut u32, *mut T) -> VkResult,
+) -> VkResult {
+	unsafe {
+		let mut driver_count = 0u32;
+		let result = call(&mut driver_count, std::ptr::null_mut());
+		if result != VkResult::SUCCESS {
+			return result;
+		}
+		let mut items = vec![blank; driver_count as usize];
+		let result = call(&mut driver_count, items.as_mut_ptr());
+		if result != VkResult::SUCCESS && result != VkResult::INCOMPLETE {
+			return result;
+		}
+		items.truncate(driver_count as usize);
+		items.retain(|item| keep(item));
+		items.extend_from_slice(extra);
+
+		if out.is_null() {
+			*count = items.len() as u32;
+			return VkResult::SUCCESS;
+		}
+		let copied = (*count as usize).min(items.len());
+		for (i, item) in items.iter().take(copied).enumerate() {
+			assign(&mut *out.add(i), item);
+		}
+		*count = copied as u32;
+		if copied < items.len() {
+			VkResult::INCOMPLETE
+		} else {
+			VkResult::SUCCESS
+		}
+	}
+}
+
 /// Write `items` into a Vulkan two-call output array (`vkroots::helpers::array`).
 ///
 /// # Safety
@@ -235,5 +300,62 @@ mod tests {
 		assert_eq!(nits_to_u16_dark(1.0), 10_000);
 		// A typical OLED black.
 		assert_eq!(nits_to_u16_dark(0.005), 50);
+	}
+
+	#[test]
+	fn the_driver_hdr_colour_spaces_are_hidden() {
+		assert!(keep_driver_colour_space(ColorSpaceKHR::SRGB_NONLINEAR));
+		assert!(keep_driver_colour_space(ColorSpaceKHR::PASS_THROUGH_EXT));
+		assert!(!keep_driver_colour_space(ColorSpaceKHR::HDR10_ST2084_EXT));
+		assert!(!keep_driver_colour_space(ColorSpaceKHR::BT2020_LINEAR_EXT));
+		assert!(!keep_driver_colour_space(ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT));
+	}
+
+	#[test]
+	fn filtered_driver_items_come_before_the_extras() {
+		let keep = |item: &u32| item.is_multiple_of(2);
+		let assign = |to: &mut u32, from: &u32| *to = *from;
+		let mut count = 0;
+		let result = unsafe {
+			filter_and_append(
+				&[100, 101],
+				0,
+				keep,
+				assign,
+				&mut count,
+				std::ptr::null_mut(),
+				driver(&[1, 2, 3, 4]),
+			)
+		};
+		assert_eq!((result, count), (VkResult::SUCCESS, 4));
+
+		let mut out = [0u32; 4];
+		let result = unsafe {
+			filter_and_append(
+				&[100, 101],
+				0,
+				keep,
+				assign,
+				&mut count,
+				out.as_mut_ptr(),
+				driver(&[1, 2, 3, 4]),
+			)
+		};
+		assert_eq!((result, count, out), (VkResult::SUCCESS, 4, [2, 4, 100, 101]));
+
+		let mut count = 3;
+		let mut out = [0u32; 3];
+		let result = unsafe {
+			filter_and_append(
+				&[100, 101],
+				0,
+				keep,
+				assign,
+				&mut count,
+				out.as_mut_ptr(),
+				driver(&[1, 2, 3, 4]),
+			)
+		};
+		assert_eq!((result, count, out), (VkResult::INCOMPLETE, 3, [2, 4, 100]));
 	}
 }

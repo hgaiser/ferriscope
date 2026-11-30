@@ -9,6 +9,7 @@
 //! 2. **HDR**: HDR10 and scRGB surface formats are offered when the compositor
 //!    says (`hdr_available`), remapped to sRGB for the driver, with the real
 //!    colour space and `vkSetHdrMetadataEXT` metadata sent to the compositor.
+//!    The driver's own HDR colour spaces are hidden (`keep_driver_colour_space`).
 //! 3. **Pacing**: the application's present mode, `VK_GOOGLE_display_timing`
 //!    present times and the compositor's refresh cycle and past timings.
 //!

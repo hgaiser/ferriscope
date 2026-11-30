@@ -12,7 +12,7 @@ use ash::vk::{self, Handle as _};
 use wayland_client::Proxy;
 
 use crate::{
-	colour::{HDR_SURFACE_FORMATS, append_extra, write_array},
+	colour::{HDR_SURFACE_FORMATS, append_extra, filter_and_append, keep_driver_colour_space, write_array},
 	config,
 	dispatch::*,
 	instance::{connect_foreign, move_to_default_queue},
@@ -311,11 +311,17 @@ pub unsafe extern "C" fn get_physical_device_surface_formats(
 		};
 		let plan = plan_formats(surface, &data);
 		let call = |count, out| next(physical_device, plan.driver_surface, count, out);
-		if !plan.expose_hdr {
-			return call(p_count, p_formats);
-		}
 		let extra = HDR_SURFACE_FORMATS.map(|(format, color_space)| VkSurfaceFormatKHR { format, color_space });
-		append_extra(&extra, p_count, p_formats, call)
+		let extra: &[VkSurfaceFormatKHR] = if plan.expose_hdr { &extra } else { &[] };
+		filter_and_append(
+			extra,
+			VkSurfaceFormatKHR::default(),
+			|format| keep_driver_colour_space(format.color_space),
+			|to, from| *to = *from,
+			p_count,
+			p_formats,
+			call,
+		)
 	}
 }
 
@@ -339,14 +345,23 @@ pub unsafe extern "C" fn get_physical_device_surface_formats2(
 		let mut info = *p_surface_info;
 		info.surface = plan.driver_surface;
 		let call = |count, out| next(physical_device, &info, count, out);
-		if !plan.expose_hdr {
-			return call(p_count, p_formats);
-		}
 		let extra = HDR_SURFACE_FORMATS.map(|(format, color_space)| VkSurfaceFormat2KHR {
 			surface_format: VkSurfaceFormatKHR { format, color_space },
 			..Default::default()
 		});
-		append_extra(&extra, p_count, p_formats, call)
+		let extra: &[VkSurfaceFormat2KHR] = if plan.expose_hdr { &extra } else { &[] };
+		filter_and_append(
+			extra,
+			VkSurfaceFormat2KHR::default(),
+			|format| keep_driver_colour_space(format.surface_format.color_space),
+			// The caller's sType and pNext chain stay. The driver fills no
+			// structures chained to them: its results would land in other
+			// slots once its list is filtered.
+			|to, from| to.surface_format = from.surface_format,
+			p_count,
+			p_formats,
+			call,
+		)
 	}
 }
 
