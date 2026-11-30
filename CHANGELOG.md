@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.3.0] - 2026-12-01
+
+### Added
+
+- Serve `wp_color_management_v1` and `frog_color_management_v1` again when HDR is on, so native Wayland clients, such as a nested gamescope, can show HDR. An HDR subsurface that covers its window counts as the window's content, because gamescope presents its planes in subsurfaces.
+
+### Fixed
+
+- Hide the driver's own HDR colour spaces in the WSI layer and offer only the layer's, with `A2B10G10R10` first. With colour management served, NVIDIA's Wayland WSI offered `A2R10G10B10` HDR10 first, and games made for DXGI, such as Indiana Jones and the Great Circle, showed black frames in HDR.
+
 ## [v0.2.2] - 2026-11-21
 
 ### Fixed
