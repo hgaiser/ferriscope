@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [v0.4.0] - 2026-12-02
+
+### Added
+
+- Serve `zwlr_layer_shell_v1`, as gamescope does: notifications, quick menus and overlays are drawn over the game without taking its focus. Only a layer surface that asks for exclusive keyboard interactivity takes the keyboard and the pointer.
+
+### Fixed
+
+- Give focus to the later of two native Wayland toplevels, as gamescope does, so a game that a Wayland launcher such as Heronite starts no longer stays behind it. (hgaiser/moonshine#291)
+
 ## [v0.3.0] - 2026-12-01
 
 ### Added
