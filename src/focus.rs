@@ -352,14 +352,14 @@ pub fn is_focus_priority_greater(a: &WindowMeta, b: &WindowMeta) -> bool {
 		return !a.is_dialog;
 	}
 
-	// :4090 gamescope answers `true` for every tie between non-Xwayland
-	// windows, which makes the *later* of two native Wayland toplevels win.
-	// ferriscope keeps the established order instead (the earlier toplevel
-	// keeps focus, a later peer never steals it); this is the one deliberate
-	// departure from the comparator, pinned by
-	// `a_later_wayland_toplevel_does_not_displace_the_earlier_one`.
+	// :4090 a native Wayland window wins every tie, so the *later* of two
+	// native Wayland toplevels takes focus: a game that a Wayland launcher
+	// starts comes to the front. ferriscope's one addition: a toplevel with an
+	// `xdg_toplevel.set_parent` parent does not, so it stays its parent's
+	// override (see `pick_primary_focus_and_override`) and the parent keeps
+	// the base layer.
 	if !a.is_xwayland() {
-		return false;
+		return a.transient_for.is_none();
 	}
 
 	// :4096 tie-break dropdowns by transient-for.
@@ -1312,12 +1312,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_later_wayland_toplevel_does_not_displace_the_earlier_one() {
-		// :4090 gamescope answers `true` here and so lets the later toplevel win;
-		// ferriscope deliberately keeps the earlier one (documented deviation).
+	fn a_later_wayland_toplevel_displaces_the_earlier_one() {
+		// :4090 a native Wayland window wins every tie, so a game that a Wayland
+		// launcher starts comes to the front.
 		let first = xdg_win(1);
 		let second = xdg_win(2);
-		assert_tie(&first, &second);
+		assert!(greater(&first, &second) && greater(&second, &first));
 		let picked = pick(
 			&[],
 			&[&first, &second],
@@ -1326,7 +1326,27 @@ mod tests {
 			FocusStrategy::SingleApplication,
 			PreviousFocus::default(),
 		);
-		assert_eq!(picked.global.focus, Some(first.id));
+		assert_eq!(picked.global.focus, Some(second.id));
+	}
+
+	#[test]
+	fn a_game_started_from_a_wayland_launcher_takes_focus_from_the_launcher_and_its_dialog() {
+		// A Wayland launcher with a dialog open, then a Wayland game (Wine's
+		// Wayland driver, hgaiser/moonshine#291): the game is the base layer.
+		let launcher = xdg_win(1);
+		let mut dialog = xdg_win(2);
+		dialog.transient_for = Some(launcher.id);
+		let game = xdg_win(3);
+		let picked = pick(
+			&[],
+			&[&launcher, &dialog, &game],
+			1280,
+			&FocusControl::default(),
+			FocusStrategy::SingleApplication,
+			PreviousFocus::default(),
+		);
+		assert_eq!(picked.global.focus, Some(game.id));
+		assert_eq!(picked.global.keyboard_focus, Some(game.id));
 	}
 
 	#[test]

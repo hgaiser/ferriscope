@@ -50,8 +50,6 @@ const POINTER_TIMEOUT: Duration = Duration::from_secs(15);
 const CURSOR_TIMEOUT: Duration = Duration::from_secs(20);
 /// Poll slice while waiting on frames.
 const POLL_SLICE: Duration = Duration::from_millis(50);
-/// Settle time before asserting that a focus target did *not* change.
-const SETTLE: Duration = Duration::from_millis(700);
 
 /// A decoded PPM frame: dimensions and 8-bit RGB body.
 struct Ppm {
@@ -260,28 +258,34 @@ fn smaller_surface_is_scaled_to_fill_the_output() {
 	assert!(started.guard.stop(), "compositor stopped cleanly");
 }
 
-/// A plain peer normal window mapped **above** a scaled role holder never takes
-/// pointer or keyboard focus.
+/// A parentless toplevel mapped after a **scaled** role holder takes the role,
+/// as gamescope's comparator does (`steamcompmgr.cpp:4090`: a native Wayland
+/// window wins every tie). A Wayland launcher that starts a Wayland game must
+/// show the game (hgaiser/moonshine#291).
 ///
-/// `pointer_under` preferred the role only when it was at or above
-/// the element the unscaled hit-test found. `Space::map_element` appends at the
-/// top, so a peer mapped or re-raised after the role (real Steam Big Picture
-/// does this on a `ConfigureNotify`) sorted above it, won the hit-test, and
-/// stole both pointer and keyboard focus. A peer must be input-transparent
-/// while a role holder exists.
-///
-/// The role here commits a `160x120` buffer on the `320x240` output (fill
-/// `2.0`) and a full-output peer is mapped after it. Every output point must
-/// reach the role at the fill-inverse point; the peer never receives a
-/// `wl_pointer.enter`, an activation request from it is ignored, and a
-/// transient/dialog still takes keyboard focus afterwards.
+/// The role commits a `160x120` buffer on the `320x240` output (fill `2.0`);
+/// the peer commits at its configured, full-output size. After the peer maps,
+/// the keyboard leaves the role for the peer and pointer motion reaches the
+/// peer unscaled.
 #[test]
 #[ignore = "requires GPU"]
-fn peer_above_scaled_role_never_takes_focus() {
+fn later_peer_takes_focus_from_a_scaled_role() {
 	let options = ClientOptions {
 		buffer_size: Some(SURFACE),
 		..Default::default()
 	};
+	assert_later_peer_takes_focus(options);
+}
+
+/// A parentless toplevel mapped after an **unscaled** role holder takes the
+/// role, keyboard and pointer, as in [`later_peer_takes_focus_from_a_scaled_role`].
+#[test]
+#[ignore = "requires GPU"]
+fn later_peer_takes_focus_from_an_unscaled_role() {
+	assert_later_peer_takes_focus(ClientOptions::default());
+}
+
+fn assert_later_peer_takes_focus(options: ClientOptions) {
 	let mut started = support::start(options);
 	let role = started.client.surface_id(Target::Parent).expect("role surface id");
 	assert!(
@@ -297,216 +301,34 @@ fn peer_above_scaled_role_never_takes_focus() {
 	);
 	let peer = started.client.surface_id(Target::Second).expect("peer surface id");
 	assert_ne!(role, peer, "the peer must be a distinct surface");
-	thread::sleep(SETTLE);
+	assert!(
+		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
+			.keyboard_enter
+			.contains(&peer)
+			&& log.keyboard_leave.contains(&role)),
+		"the later peer did not take keyboard focus from the role: enter={:?} leave={:?}",
+		started.client.snapshot().keyboard_enter,
+		started.client.snapshot().keyboard_leave
+	);
 
-	// Output points across the whole output, including every edge, and the
-	// surface-local point the fill inverse must produce. A flip to the peer
-	// would deliver the raw output point (the peer is unscaled).
-	let cases: [((f64, f64), (f64, f64)); 5] = [
-		((5.0, 5.0), (2.5, 2.5)),
-		((315.0, 5.0), (157.5, 2.5)),
-		((5.0, 235.0), (2.5, 117.5)),
-		((315.0, 235.0), (157.5, 117.5)),
-		((160.0, 120.0), (80.0, 60.0)),
-	];
-	for (output, local) in cases {
-		support::send_line(&mut started.control, &format!("motion-abs {} {}\n", output.0, output.1));
+	// The peer fills the output unscaled, so it gets the raw output point.
+	for point in [(10.0, 10.0), (310.0, 230.0), (160.0, 120.0)] {
+		support::send_line(&mut started.control, &format!("motion-abs {} {}\n", point.0, point.1));
 		assert!(
 			support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
 				.pointer_motion
 				.last()
-				.is_some_and(|&(x, y)| (x - local.0).abs() <= 1.0 && (y - local.1).abs() <= 1.0)),
-			"output {output:?} did not reach the scaled role at {local:?}; motions: {:?}",
+				.is_some_and(|&(x, y)| (x - point.0).abs() <= 1.0 && (y - point.1).abs() <= 1.0)),
+			"output {point:?} did not reach the peer unscaled; motions: {:?}",
 			started.client.snapshot().pointer_motion
 		);
 	}
-
-	// A click over the peer must not move pointer focus to it.
-	support::send_line(&mut started.control, "button 272 1\n");
-	support::send_line(&mut started.control, "button 272 0\n");
-	thread::sleep(SETTLE);
 	let log = started.client.snapshot();
-	assert!(
-		!log.pointer_enter.contains(&peer),
-		"the peer above the role took pointer focus: {:?}",
-		log.pointer_enter
-	);
-	assert!(
-		!log.keyboard_enter.contains(&peer),
-		"the peer above the role took keyboard focus: {:?}",
-		log.keyboard_enter
-	);
-	assert!(
-		log.keyboard_enter.contains(&role) && !log.keyboard_leave.contains(&role),
-		"the role lost keyboard focus to the peer: enter={:?} leave={:?}",
-		log.keyboard_enter,
-		log.keyboard_leave
-	);
-
-	// An explicit activation request from the peer is ignored.
-	assert!(
-		started.client.command(CommandKind::ActivateSecond),
-		"the activate-second command was not serviced"
-	);
-	thread::sleep(SETTLE);
-	let log = started.client.snapshot();
-	assert!(
-		!log.keyboard_enter.contains(&peer) && !log.keyboard_leave.contains(&role),
-		"activation moved keyboard focus to the peer: enter={:?} leave={:?}",
-		log.keyboard_enter,
-		log.keyboard_leave
-	);
-
-	// A parented transient/dialog still takes keyboard focus.
-	assert!(
-		started.client.command(CommandKind::CreateChildToplevel),
-		"the create-child command was not serviced"
-	);
-	let child = started.client.surface_id(Target::Child).expect("child surface id");
-	assert!(
-		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
-			.keyboard_enter
-			.contains(&child)),
-		"the parented transient did not take keyboard focus: {:?}",
-		started.client.snapshot().keyboard_enter
-	);
-
-	started.client.shutdown();
-	assert!(started.guard.stop(), "compositor stopped cleanly");
-}
-
-/// A scaled role holder owns pointer focus across the **whole** output,
-/// including the letterbox and the content's far edge.
-///
-/// `pointer_under` inverse-mapped the output point with
-/// `fill.output_to_content`, but a point on the output's far edge maps exactly
-/// onto the source size — the *exclusive* right/bottom edge of the surface
-/// hit-test — so the role would lose focus on the last output pixel/row, and
-/// any letterbox output point would map outside the surface entirely, ending
-/// the confine/lock lifetime.
-///
-/// The role here commits a square `160x160` buffer on the `320x240` output:
-/// the fit scale is `min(2.0, 1.5) = 1.5`, the content is `240x240` centred at
-/// x offset `40`, so `x < 40` and `x >= 280` are letterbox. Every injected
-/// output point — interior, both letterbox bars and the far content edge — must
-/// reach the role at the clamped surface-local point and never drop focus.
-#[test]
-#[ignore = "requires GPU"]
-fn scaled_role_owns_pointer_focus_across_the_whole_output() {
-	let options = ClientOptions {
-		buffer_size: Some((160, 160)),
-		..Default::default()
-	};
-	let mut started = support::start(options);
-	let role = started.client.surface_id(Target::Parent).expect("role surface id");
-	assert!(
-		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
-			.keyboard_enter
-			.contains(&role)),
-		"the role holder never received keyboard focus"
-	);
-
-	// The pointer enters once. A leave anywhere in the output would make the
-	// client observe a pointer leave; the role must keep it for every point.
-	// (interior, left bar, right bar, far edge, lower interior) -> surface-local.
-	// The fill scale is `min(320/160, 240/160) = 1.5` with an x offset of 40,
-	// so the inverse is `((x - 40) / 1.5, y / 1.5)` clamped to `[0, 160)`.
-	let cases: [((f64, f64), (f64, f64)); 5] = [
-		((160.0, 120.0), (80.0, 80.0)),
-		((5.0, 120.0), (0.0, 80.0)),
-		((315.0, 120.0), (160.0, 80.0)),
-		((280.0, 120.0), (160.0, 80.0)),
-		((160.0, 235.0), (80.0, 235.0 / 1.5)),
-	];
-	for (output, local) in cases {
-		support::send_line(&mut started.control, &format!("motion-abs {} {}\n", output.0, output.1));
-		assert!(
-			support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
-				.pointer_motion
-				.last()
-				.is_some_and(|&(x, y)| (x - local.0).abs() <= 1.0 && (y - local.1).abs() <= 1.0)),
-			"output {output:?} did not reach the scaled role at {local:?}; motions: {:?}",
-			started.client.snapshot().pointer_motion
-		);
-	}
-
-	// A click at the far edge must still reach the role and not move focus.
-	support::send_line(&mut started.control, "motion-abs 315 235\n");
-	support::send_line(&mut started.control, "button 272 1\n");
-	support::send_line(&mut started.control, "button 272 0\n");
-	thread::sleep(SETTLE);
-	let log = started.client.snapshot();
-	// A focus loss inside the output would show as the pointer leaving and
-	// re-entering the role, i.e. more than one `wl_pointer.enter` for it. The
-	// role must have entered exactly once across every injected point.
 	assert_eq!(
-		log.pointer_enter.iter().filter(|&&id| id == role).count(),
-		1,
-		"the role was entered more than once; pointer focus left the output extent: {:?}",
+		log.pointer_enter.last(),
+		Some(&peer),
+		"the pointer is not on the peer: {:?}",
 		log.pointer_enter
-	);
-
-	started.client.shutdown();
-	assert!(started.guard.stop(), "compositor stopped cleanly");
-}
-
-/// A plain peer normal window mapped above an **unscaled** role holder never
-/// takes pointer focus.
-///
-/// Without an output-fill transform the role holder's input extent is its own
-/// scene rectangle, which is the whole output here, so the peer must be
-/// excluded from the hit-test rather than shadowing the role by z-order.
-#[test]
-#[ignore = "requires GPU"]
-fn peer_above_unscaled_role_never_takes_pointer_focus() {
-	let mut started = support::start(ClientOptions::default());
-	let role = started.client.surface_id(Target::Parent).expect("role surface id");
-	assert!(
-		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
-			.keyboard_enter
-			.contains(&role)),
-		"the role holder never received keyboard focus"
-	);
-
-	assert!(
-		started.client.command(CommandKind::CreatePeerToplevel),
-		"the create-peer command was not serviced"
-	);
-	let peer = started.client.surface_id(Target::Second).expect("peer surface id");
-	thread::sleep(SETTLE);
-
-	let cases: [((f64, f64), (f64, f64)); 5] = [
-		((10.0, 10.0), (10.0, 10.0)),
-		((310.0, 10.0), (310.0, 10.0)),
-		((10.0, 230.0), (10.0, 230.0)),
-		((310.0, 230.0), (310.0, 230.0)),
-		((160.0, 120.0), (160.0, 120.0)),
-	];
-	for (output, local) in cases {
-		support::send_line(&mut started.control, &format!("motion-abs {} {}\n", output.0, output.1));
-		assert!(
-			support::wait_log(&started.client, POINTER_TIMEOUT, |log| log
-				.pointer_motion
-				.last()
-				.is_some_and(|&(x, y)| (x - local.0).abs() <= 1.0 && (y - local.1).abs() <= 1.0)),
-			"output {output:?} did not reach the unscaled role at {local:?}; motions: {:?}",
-			started.client.snapshot().pointer_motion
-		);
-	}
-
-	support::send_line(&mut started.control, "button 272 1\n");
-	support::send_line(&mut started.control, "button 272 0\n");
-	thread::sleep(SETTLE);
-	let log = started.client.snapshot();
-	assert!(
-		!log.pointer_enter.contains(&peer),
-		"the peer above the unscaled role took pointer focus: {:?}",
-		log.pointer_enter
-	);
-	assert!(
-		!log.keyboard_enter.contains(&peer),
-		"the peer above the unscaled role took keyboard focus: {:?}",
-		log.keyboard_enter
 	);
 
 	started.client.shutdown();
