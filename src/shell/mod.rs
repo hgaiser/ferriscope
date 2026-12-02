@@ -85,6 +85,7 @@ mod handlers;
 mod hdr;
 mod ime;
 mod input;
+mod layer;
 mod pen;
 mod presentation;
 mod render;
@@ -182,6 +183,8 @@ pub struct FerriscopeState {
 	xwayland_shell_state: XWaylandShellState,
 	#[allow(dead_code)]
 	xwayland_keyboard_grab_state: XWaylandKeyboardGrabState,
+	/// `zwlr_layer_shell_v1` (see [`layer`]).
+	layer_shell_state: smithay::wayland::shell::wlr_layer::WlrLayerShellState,
 
 	output: Output,
 	/// The windows being drawn: the focus window and its override, nothing else.
@@ -488,6 +491,7 @@ impl FerriscopeState {
 		let xdg_activation_state = XdgActivationState::new::<Self>(&display_handle);
 		let data_device_state = DataDeviceState::new::<Self>(&display_handle);
 		let popups = PopupManager::default();
+		let layer_shell_state = smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<Self>(&display_handle);
 		let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle.clone());
 		let xwayland_keyboard_grab_state = XWaylandKeyboardGrabState::new::<Self>(&display_handle.clone());
 
@@ -586,6 +590,7 @@ impl FerriscopeState {
 			popups,
 			xwayland_shell_state,
 			xwayland_keyboard_grab_state,
+			layer_shell_state,
 
 			output,
 			space,

@@ -59,7 +59,7 @@ pub(in crate::shell) enum Blocker {
 	NotOpaque,
 	/// A cursor would be drawn.
 	CursorVisible,
-	/// A Steam overlay or notification would be drawn.
+	/// A Steam overlay, notification or layer surface would be drawn.
 	OverlayVisible,
 }
 
@@ -191,7 +191,7 @@ impl FerriscopeState {
 			identity_transform: false,
 			opaque: false,
 			cursor_visible: self.cursor_render_target().is_some(),
-			overlay_visible: self.overlay_drawn(),
+			overlay_visible: self.overlay_drawn() || !self.drawn_layers().is_empty(),
 		};
 		if !conditions.dmabuf_sink {
 			return (conditions, None);

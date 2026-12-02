@@ -109,8 +109,9 @@ pub(in crate::shell) fn pick_hdr_format(renderer: &VulkanRenderer, kind: Content
 }
 
 render_elements! {
-	/// One frame's render elements: the composited space, the Steam
-	/// overlay/notification layer, and the software cursor drawn over both.
+	/// One frame's render elements: the composited space, the layer-shell
+	/// surfaces, the Steam overlay/notification layer, and the software cursor
+	/// drawn over all of them.
 	///
 	/// The cursor and every overlay are a [`WaylandSurfaceRenderElement`] (a
 	/// client-drawn layer is just a surface buffer), differentiated by a
@@ -121,6 +122,7 @@ render_elements! {
 	Space=SpaceRenderElements<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>,
 	ScaledSpace=RelocateRenderElement<RescaleRenderElement<SpaceRenderElements<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>>>,
 	ScaledOverlay=SdrOnHdr<RelocateRenderElement<RescaleRenderElement<Wrap<WaylandSurfaceRenderElement<VulkanRenderer>>>>>,
+	Layer=SdrOnHdr<Wrap<WaylandSurfaceRenderElement<VulkanRenderer>>>,
 	Cursor=SdrOnHdr<WaylandSurfaceRenderElement<VulkanRenderer>>,
 }
 

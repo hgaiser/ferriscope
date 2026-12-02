@@ -81,6 +81,12 @@ impl FerriscopeState {
 			}
 		}
 
+		// Under the Steam overlays, a layer surface that holds the keyboard
+		// takes the pointer too. Other layer surfaces are input-transparent.
+		if let Some((surface, location)) = self.exclusive_layer_under(pos) {
+			return (Some((surface, location)), pos);
+		}
+
 		// The role holder may be scaled to fill the output, so its
 		// input region is the whole output, not its unscaled scene rectangle.
 		// Hit-test it in scene space. A plain peer normal window is excluded

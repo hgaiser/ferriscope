@@ -48,6 +48,7 @@ use wayland_protocols::{
 		shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base},
 	},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 /// Budget for the `Ready` handshake.
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -113,6 +114,8 @@ pub struct Log {
 	pub tablet: TabletInfo,
 	/// Every `wl_keyboard.keymap` the client received, as keymap text.
 	pub keymaps: Vec<String>,
+	/// Sizes from `zwlr_layer_surface_v1.configure`, in arrival order.
+	pub layer_configures: Vec<(u32, u32)>,
 	/// The popup's geometry from its last `xdg_popup.configure`, relative to
 	/// its parent.
 	pub popup_configure: Option<(i32, i32, i32, i32)>,
@@ -153,6 +156,8 @@ pub enum Target {
 	Second,
 	/// An `xdg_popup` of [`Target::Parent`].
 	Popup,
+	/// A `zwlr_layer_surface_v1` on the Overlay layer.
+	Layer,
 }
 
 /// Shared by the client thread and the test: surface ids under each label.
@@ -162,6 +167,7 @@ struct Ids {
 	child: AtomicU32,
 	second: AtomicU32,
 	popup: AtomicU32,
+	layer: AtomicU32,
 }
 
 impl Ids {
@@ -171,6 +177,7 @@ impl Ids {
 			Target::Child => self.child.load(Ordering::Acquire),
 			Target::Second => self.second.load(Ordering::Acquire),
 			Target::Popup => self.popup.load(Ordering::Acquire),
+			Target::Layer => self.layer.load(Ordering::Acquire),
 		};
 		(value != 0).then_some(value)
 	}
@@ -181,6 +188,7 @@ impl Ids {
 			Target::Child => self.child.store(id, Ordering::Release),
 			Target::Second => self.second.store(id, Ordering::Release),
 			Target::Popup => self.popup.store(id, Ordering::Release),
+			Target::Layer => self.layer.store(id, Ordering::Release),
 		}
 	}
 }
@@ -260,6 +268,23 @@ pub enum CommandKind {
 		/// Take an explicit grab.
 		grab: bool,
 	},
+	/// Map a [`LAYER_SIZE`] surface on the Overlay layer, anchored to the
+	/// output's top-right corner, like a notification. With `exclusive`, it
+	/// asks for exclusive keyboard interactivity, like a launcher's quick menu;
+	/// without, for none.
+	CreateLayer {
+		/// Ask for the keyboard exclusively.
+		exclusive: bool,
+	},
+	/// Destroy the layer surface.
+	DestroyLayer,
+}
+
+/// A mapped layer surface and the objects that keep it alive.
+struct MappedLayer {
+	surface: wl_surface::WlSurface,
+	layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+	shm: ShmBuffer,
 }
 
 /// A mapped popup and the objects that keep it alive.
@@ -321,6 +346,8 @@ struct App {
 	/// Serial from the last `wl_pointer.button`, required by `xdg_popup.grab`.
 	pointer_button_serial: Option<u32>,
 	popup: Option<MappedPopup>,
+	layer_shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
+	layer: Option<MappedLayer>,
 	relative_manager: zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
 	pointer_constraints: zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
 	activation: xdg_activation_v1::XdgActivationV1,
@@ -460,7 +487,7 @@ impl App {
 			Target::Parent => self.parent = Some(mapped),
 			Target::Child => self.child = Some(mapped),
 			Target::Second => self.second = Some(mapped),
-			Target::Popup => unreachable!("a popup is not a toplevel"),
+			Target::Popup | Target::Layer => unreachable!("not an xdg toplevel"),
 		}
 	}
 
@@ -631,7 +658,7 @@ impl App {
 			Target::Parent => self.parent.as_ref().map(|parent| parent.surface.clone()),
 			Target::Child => self.child.as_ref().map(|child| child.surface.clone()),
 			Target::Second => self.second.as_ref().map(|second| second.surface.clone()),
-			Target::Popup => None,
+			Target::Popup | Target::Layer => None,
 		};
 		let Some(surface) = surface else {
 			return;
@@ -650,6 +677,47 @@ impl App {
 			self.activation.activate(token, &surface);
 		}
 		token.destroy();
+	}
+
+	fn create_layer(&mut self, queue: &mut wayland_client::EventQueue<Self>, qh: &QueueHandle<Self>, exclusive: bool) {
+		let surface = self.compositor.create_surface(qh, ());
+		let layer_surface = self.layer_shell.get_layer_surface(
+			&surface,
+			None,
+			zwlr_layer_shell_v1::Layer::Overlay,
+			"ferriscope-test".to_string(),
+			qh,
+			(),
+		);
+		let (width, height) = LAYER_SIZE;
+		layer_surface.set_size(width as u32, height as u32);
+		layer_surface.set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Right);
+		layer_surface.set_keyboard_interactivity(if exclusive {
+			zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive
+		} else {
+			zwlr_layer_surface_v1::KeyboardInteractivity::None
+		});
+		// A bufferless commit asks for the first configure; ack it (in the
+		// dispatch) before attaching a buffer, as the protocol requires.
+		let configures = self.log.lock().expect("log lock").layer_configures.len();
+		surface.commit();
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while self.log.lock().expect("log lock").layer_configures.len() == configures && Instant::now() < deadline {
+			if queue.roundtrip(self).is_err() {
+				break;
+			}
+		}
+		let shm = self.create_shm_buffer(qh, width, height, LAYER_COLOR);
+		surface.attach(Some(&shm.buffer), 0, 0);
+		surface.damage(0, 0, width, height);
+		surface.commit();
+		let _ = queue.roundtrip(self);
+		self.ids.set(Target::Layer, surface.id().protocol_id());
+		self.layer = Some(MappedLayer {
+			surface,
+			layer_surface,
+			shm,
+		});
 	}
 
 	fn handle(&mut self, kind: CommandKind, queue: &mut wayland_client::EventQueue<Self>, qh: &QueueHandle<Self>) {
@@ -686,6 +754,15 @@ impl App {
 				height,
 				grab,
 			} => self.create_popup(queue, qh, (x, y, width, height), grab),
+			CommandKind::CreateLayer { exclusive } => self.create_layer(queue, qh, exclusive),
+			CommandKind::DestroyLayer => {
+				if let Some(layer) = self.layer.take() {
+					layer.shm.buffer.destroy();
+					layer.layer_surface.destroy();
+					layer.surface.destroy();
+					self.ids.set(Target::Layer, 0);
+				}
+			},
 		}
 		let _ = queue.roundtrip(self);
 	}
@@ -712,6 +789,28 @@ delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 delegate_noop!(App: ignore xdg_activation_v1::XdgActivationV1);
 delegate_noop!(App: ignore xdg_positioner::XdgPositioner);
+delegate_noop!(App: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
+	fn event(
+		state: &mut Self,
+		layer_surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+		event: zwlr_layer_surface_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
+			layer_surface.ack_configure(serial);
+			state
+				.log
+				.lock()
+				.expect("log lock")
+				.layer_configures
+				.push((width, height));
+		}
+	}
+}
 
 impl Dispatch<wl_shm::WlShm, ()> for App {
 	fn event(state: &mut Self, _: &wl_shm::WlShm, event: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -1203,6 +1302,8 @@ fn run_inner(
 			pointer_enter_serial: None,
 			pointer_button_serial: None,
 			popup: None,
+			layer_shell: bind_global::<zwlr_layer_shell_v1::ZwlrLayerShellV1>(&globals, qhandle, 1..=4)?,
+			layer: None,
 			relative_manager: bind_global::<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>(
 				&globals,
 				qhandle,
@@ -1486,6 +1587,11 @@ const HEIGHT: u32 = 240;
 /// The window buffer's opaque fill (AARRGGBB): a mid blue, deliberately not
 /// black so a mapped-window check and a cursor diff are both easy to read.
 const WINDOW_COLOR: u32 = 0xff20_4060;
+/// The layer surface's size, in pixels.
+pub const LAYER_SIZE: (i32, i32) = (100, 50);
+/// The layer surface's opaque fill (AARRGGBB): a red, unlike the window and the
+/// cursor, so a frame shows where it is drawn.
+pub const LAYER_COLOR: u32 = 0xffc0_3020;
 /// The client cursor image side, in pixels.
 const CURSOR_SIZE: i32 = 16;
 /// The client cursor image's opaque fill (AARRGGBB): white, so it differs from

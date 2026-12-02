@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use smithay::{
 	desktop::Window,
-	reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+	reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::protocol::wl_surface::WlSurface},
 	utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
 	wayland::shell::xdg::ToplevelSurface,
 	xwayland::X11Surface,
@@ -50,6 +50,9 @@ pub(in crate::shell) struct AppliedFocus {
 	x_keyboard: Option<WindowId>,
 	/// The seat keyboard's target and the window behind it.
 	keyboard: Option<(FocusTarget, Window)>,
+	/// The layer surface holding the seat keyboard instead of `keyboard`'s
+	/// target (see [`crate::shell::layer`]).
+	layer_keyboard: Option<WlSurface>,
 	/// The window last raised in X stacking.
 	raised: Option<WindowId>,
 	/// What the Steam backchannel last carried.
@@ -109,6 +112,11 @@ impl AppliedFocus {
 	/// The keyboard target applied to the seat.
 	pub fn keyboard_target(&self) -> Option<&FocusTarget> {
 		self.keyboard.as_ref().map(|(target, _)| target)
+	}
+
+	/// The layer surface holding the seat keyboard, if any.
+	pub fn layer_keyboard(&self) -> Option<&WlSurface> {
+		self.layer_keyboard.as_ref()
 	}
 }
 
@@ -399,6 +407,20 @@ impl FerriscopeState {
 	/// Move the Wayland keyboard to the picked keyboard window
 	/// (`wlserver_keyboardfocus`, `steamcompmgr.cpp:5229`).
 	fn apply_keyboard_focus(&mut self, picked: &Picked) {
+		// A layer surface that asks for the keyboard exclusively holds it over
+		// the picked window; the window's target below is still tracked, so the
+		// keyboard goes back to it when the layer surface lets go.
+		let layer = self.exclusive_layer();
+		if layer != self.focus.layer_keyboard {
+			match &layer {
+				Some(surface) => self.set_keyboard_focus(Some(FocusTarget::Wayland(surface.clone()))),
+				None => {
+					let target = self.focus.keyboard_target().cloned();
+					self.set_keyboard_focus(target);
+				},
+			}
+			self.focus.layer_keyboard = layer;
+		}
 		let desired = match picked.global.keyboard_focus {
 			Some(id) => match self.keyboard_target(id, picked) {
 				Some(target) => Some(target),
@@ -429,10 +451,16 @@ impl FerriscopeState {
 					});
 					toplevel.send_configure();
 				}
-				self.set_keyboard_focus(Some(target.clone()));
+				if self.focus.layer_keyboard.is_none() {
+					self.set_keyboard_focus(Some(target.clone()));
+				}
 				self.focus.keyboard = Some((target, window));
 			},
-			None => self.set_keyboard_focus(None),
+			None => {
+				if self.focus.layer_keyboard.is_none() {
+					self.set_keyboard_focus(None);
+				}
+			},
 		}
 	}
 

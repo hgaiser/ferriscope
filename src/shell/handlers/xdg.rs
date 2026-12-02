@@ -73,12 +73,15 @@ impl XdgShellHandler for FerriscopeState {
 	fn popup_destroyed(&mut self, _surface: PopupSurface) {
 		// A grab ends with its popup, but smithay only releases the keyboard
 		// grab on the next key, leaving the keyboard on the destroyed popup.
-		// Give it back to the focused window now; a grab that has not ended
-		// (a parent popup is still open) ignores this.
+		// Give it back to the layer surface or window that holds it now; a
+		// grab that has not ended (a parent popup is still open) ignores this.
 		if let Some(keyboard) = self.seat.get_keyboard()
 			&& keyboard.is_grabbed()
 		{
-			let focus = self.focus.keyboard_target().cloned();
+			let focus = match self.focus.layer_keyboard() {
+				Some(layer) => Some(FocusTarget::Wayland(layer.clone())),
+				None => self.focus.keyboard_target().cloned(),
+			};
 			keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
 		}
 		// Likewise re-pick the pointer focus now rather than on the next motion.

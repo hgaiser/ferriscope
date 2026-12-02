@@ -146,6 +146,7 @@
 //! | Second X connection: Steam atoms in, focus contract out | `overlay` |
 //! | Optional `--steam` mode | `steam` |
 //! | Touch click modes | `touch` |
+//! | Layer surfaces (`zwlr_layer_shell_v1`) as external overlays | `shell::layer` |
 //! | Pen input via `zwp_tablet_v2` (ferriscope extension) | `shell::pen` |
 //! | Steam on-screen keyboard (`gamescope_input_method`) | `ime` |
 //! | Colour / HDR metadata | `colour_meta` |

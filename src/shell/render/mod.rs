@@ -67,7 +67,8 @@ impl FerriscopeState {
 	///
 	/// It folds the commit epoch (so any client commit is a change), each
 	/// window's surface id and location, each overlay's surface id, location and
-	/// layer, and the cursor position when a cursor would actually be drawn.
+	/// layer, each drawn layer surface's id and location, and the cursor
+	/// position when a cursor would actually be drawn.
 	/// Content updates arrive as commits, so two ticks with the same signature
 	/// composite the same pixels.
 	pub(in crate::shell) fn scene_signature(&self) -> u64 {
@@ -91,6 +92,10 @@ impl FerriscopeState {
 			);
 			fnv1a(&mut hash, overlay.role as u64);
 			fnv1a(&mut hash, u64::from(self.overlay_opacity(overlay)));
+		}
+		for (layer, location) in self.drawn_layers() {
+			fnv1a(&mut hash, u64::from(layer.wl_surface().id().protocol_id()));
+			fnv1a(&mut hash, (location.x as u32 as u64) << 32 | location.y as u32 as u64);
 		}
 		// A hidden cursor contributes nothing; a visible one moves the
 		// signature with its position, so pointer motion re-composites.
@@ -298,6 +303,24 @@ impl FerriscopeState {
 					FrameRenderElements::ScaledOverlay(SdrOnHdr::new(relocated, conversion.clone()))
 				}));
 			}
+		}
+
+		// Layer surfaces are gamescope's external overlay: over the base layer
+		// and its override, under the Steam overlay and the cursor
+		// (`steamcompmgr.cpp:3447`), at their own size (`PaintWindowFlag::NoScale`).
+		for (layer, location) in self.drawn_layers() {
+			let location = Point::<i32, Physical>::from((location.x, location.y));
+			elements.extend(
+				layer
+					.render_elements::<WaylandSurfaceRenderElement<VulkanRenderer>>(
+						&mut self.renderer,
+						location,
+						Scale::from(1.0),
+						1.0,
+					)
+					.into_iter()
+					.map(|element| FrameRenderElements::Layer(SdrOnHdr::new(Wrap::from(element), conversion.clone()))),
+			);
 		}
 
 		match self
@@ -534,6 +557,13 @@ impl FerriscopeState {
 				send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), |_, _| Some(output.clone()));
 			}
 			ticked.extend(surfaces);
+		}
+		// Layer surfaces, drawn or not, keep running like the windows above.
+		for layer in self.all_layers() {
+			layer.send_frame(&self.output, time, Some(Duration::ZERO), |_, _| {
+				Some(self.output.clone())
+			});
+			ticked.push(layer.wl_surface().clone());
 		}
 		ticked
 	}
