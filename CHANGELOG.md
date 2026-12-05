@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.0] - 2026-12-05
+
+### Added
+
+- Host Steam's performance overlay as gamescope does: with `--mangoapp` (`CompositorConfig::mangoapp`, needs `steam` and `xwayland`) ferriscope starts `mangoapp`, so the Quick Access Menu's "Performance Overlay" control works and shows the focused window's frame rate. `mangoapp_dir` sets the folder of the config file Steam rewrites; the hosted application must see it at the same path.
+
 ## [v0.4.0] - 2026-12-02
 
 ### Added
