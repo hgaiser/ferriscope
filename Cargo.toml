@@ -25,6 +25,8 @@ required-features = ["cli"]
 # `bitflags` is required by the code generated for the protocol's `arm_flag` /
 # `trigger_flag` bitfields. Already in the tree (via smithay/wayland-server).
 bitflags = "2"
+# The System V message queue that carries frame statistics to `mangoapp`.
+libc = "0.2"
 smithay.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

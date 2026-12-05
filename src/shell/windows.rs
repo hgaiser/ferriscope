@@ -561,6 +561,19 @@ impl FerriscopeState {
 	/// A commit that attached a buffer gives the window its `damage_sequence`
 	/// and, the first time, `window_has_commits`; either can change who the best
 	/// window is, so the focus is re-evaluated (`MakeFocusDirty`, `:6294`).
+	/// Feed the performance overlay the frame time of the focused window: the
+	/// application's own frame rate, not the session's.
+	pub(in crate::shell) fn report_app_commit(&mut self, id: WindowId, now: std::time::Instant) {
+		if self.mangoapp.is_none() || self.focus.ctx_focus() != Some(id) {
+			return;
+		}
+		let size = self.output_rect().size;
+		let rate = self.config.rate;
+		if let Some(mangoapp) = &mut self.mangoapp {
+			mangoapp.app_commit(u64::from(id), now, size.w as u32, size.h as u32, rate);
+		}
+	}
+
 	pub(in crate::shell) fn note_commit(&mut self, id: WindowId, content: &WlSurface) {
 		if self.windows.get(id).is_none() {
 			return;
@@ -574,6 +587,7 @@ impl FerriscopeState {
 		if !has_buffer {
 			return;
 		}
+		self.report_app_commit(id, std::time::Instant::now());
 		let damage = self.windows.next_damage();
 		let focus_damage = self
 			.focus

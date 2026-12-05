@@ -254,7 +254,11 @@ impl FerriscopeState {
 		let role_fill = self.output_fill();
 		let output_size = self.output_rect().size;
 
-		for role in [OverlayLayer::Notification, OverlayLayer::Interactive] {
+		for role in [
+			OverlayLayer::Notification,
+			OverlayLayer::Interactive,
+			OverlayLayer::External,
+		] {
 			for overlay in self.overlays.iter().filter(|overlay| overlay.role == role) {
 				let Some(surface) = self.window_content_surface(&overlay.window) else {
 					continue;
@@ -286,14 +290,18 @@ impl FerriscopeState {
 				// Xwayland screen is the output, so a game can commit an
 				// output-sized buffer (role fill identity) while its overlay is
 				// sized from the game's render resolution and still needs scaling.
+				// The external overlay keeps its own size and position
+				// (`PaintWindowFlag::NoScale`).
 				let fill = self
 					.window_source_size(&overlay.window)
+					.filter(|_| role != OverlayLayer::External)
 					.and_then(|size| OutputFill::for_source(output_size, size));
 				let (scale, target) = match fill {
 					Some(fill) => (
 						(fill.scale, fill.scale),
 						Point::<i32, Physical>::from((fill.offset.0.round() as i32, fill.offset.1.round() as i32)),
 					),
+					None if role == OverlayLayer::External => ((1.0, 1.0), location),
 					None => ((1.0, 1.0), Point::<i32, Physical>::from((0, 0))),
 				};
 				elements.extend(surface_elements.into_iter().map(|element| {

@@ -61,6 +61,22 @@ pub struct CompositorConfig {
 	/// an app id or the Steam UI are focusable. When off, the best-ranked window
 	/// is presented (gamescope's default).
 	pub steam: bool,
+	/// Host Steam's performance overlay (`mangoapp`), default off.
+	///
+	/// Needs [`Self::steam`] and [`Self::xwayland`]. Steam's Quick Access Menu
+	/// then offers "Performance Overlay": the compositor starts `mangoapp` on
+	/// the X display, gives Steam the variables that say it exists
+	/// (`STEAM_USE_MANGOAPP`, `MANGOHUD_CONFIGFILE`, see
+	/// [`crate::Ready::env`]) and stops it with the session. Without a
+	/// `mangoapp` program on `PATH` it logs a warning and the session runs
+	/// without the overlay.
+	pub mangoapp: bool,
+	/// Where the overlay's config file goes; default the runtime directory.
+	///
+	/// Steam rewrites that file, so the hosted application must see this
+	/// directory at the same path and be able to write to it. An embedder that
+	/// sandboxes the application shares a directory of its own.
+	pub mangoapp_dir: Option<PathBuf>,
 	/// Produce HDR frames when the focused content is HDR; default off.
 	///
 	/// When on, the colour management protocols advertise HDR (so Mesa's
@@ -96,6 +112,8 @@ impl Default for CompositorConfig {
 			command: None,
 			xwayland: false,
 			steam: false,
+			mangoapp: false,
+			mangoapp_dir: None,
 			hdr: false,
 			seat: SeatConfig::default(),
 			output: FrameOutput::default(),

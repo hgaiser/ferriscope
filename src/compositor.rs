@@ -78,8 +78,10 @@ impl Ready {
 		xdisplay: Option<u32>,
 		hdr: bool,
 		steam: bool,
+		mangoapp_env: Vec<(String, String)>,
 	) -> Self {
 		let mut env = crate::steam::app_env(steam, &wayland_display, xdisplay, hdr);
+		env.extend(mangoapp_env);
 		env.push((
 			"XDG_RUNTIME_DIR".to_string(),
 			runtime_dir.to_string_lossy().into_owned(),
@@ -411,6 +413,7 @@ mod tests {
 			Some(3),
 			false,
 			true,
+			Vec::new(),
 		);
 		assert!(
 			ready
@@ -440,6 +443,7 @@ mod tests {
 			Some(3),
 			true,
 			false,
+			Vec::new(),
 		);
 		assert!(
 			ready

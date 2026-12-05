@@ -104,6 +104,7 @@ impl FerriscopeState {
 						// Signal ready only once the WM exists, so a `Ready`
 						// always means the X display is usable. The X display
 						// number only exists here, so it is carried on this path.
+						state.start_mangoapp(display_number);
 						state.signal_ready(Some(display_number));
 						if let Some(argv) = state.config.command.clone()
 							&& let Err(e) = state.spawn_app(&argv, Some(display_number))

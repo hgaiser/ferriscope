@@ -252,6 +252,7 @@ impl FerriscopeState {
 		for (id, layer) in [
 			(picked.global.notification, OverlayLayer::Notification),
 			(picked.global.overlay, OverlayLayer::Interactive),
+			(picked.global.external_overlay, OverlayLayer::External),
 		] {
 			let Some(id) = id else {
 				continue;

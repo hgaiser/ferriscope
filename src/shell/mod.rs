@@ -135,6 +135,10 @@ pub(in crate::shell) enum OverlayLayer {
 	/// The interactive overlay (`overlayWindow`): full output width or
 	/// `STEAM_INPUT_FOCUS`.
 	Interactive,
+	/// The external overlay (`GAMESCOPE_EXTERNAL_OVERLAY`, `mangoapp`): above the
+	/// base layer and below the Steam overlay, at its own size, never focused
+	/// or hit-tested (`steamcompmgr.cpp:3447`).
+	External,
 }
 
 impl ClientData for ClientState {
@@ -152,6 +156,8 @@ pub struct FerriscopeState {
 	loop_handle: LoopHandle<'static, Self>,
 	loop_signal: LoopSignal,
 	child: Option<Child>,
+	/// Steam's performance overlay, when enabled and started.
+	mangoapp: Option<crate::mangoapp::Mangoapp>,
 	/// Whether a pidfd source reports the child's exit (otherwise the frame
 	/// timer polls it).
 	child_watched: bool,
@@ -571,6 +577,7 @@ impl FerriscopeState {
 			loop_handle,
 			loop_signal,
 			child: None,
+			mangoapp: None,
 			child_watched: false,
 
 			compositor_state,
@@ -802,6 +809,7 @@ impl FerriscopeState {
 		if let Some(number) = x_display {
 			command.env("DISPLAY", format!(":{number}"));
 		}
+		command.envs(self.mangoapp_env());
 		let child = command
 			.spawn()
 			.map_err(|e| Error::Config(format!("spawn {program}: {e}")))?;
@@ -823,6 +831,20 @@ impl FerriscopeState {
 		self.loop_signal.wakeup();
 	}
 
+	/// Start the performance overlay on X display `display_number`, when the
+	/// configuration asks for it and Steam is on.
+	pub(crate) fn start_mangoapp(&mut self, display_number: u32) {
+		if self.config.mangoapp && self.config.steam && self.mangoapp.is_none() {
+			let dir = self.config.mangoapp_dir.as_deref().unwrap_or(&self.runtime_dir);
+			self.mangoapp = crate::mangoapp::Mangoapp::start(dir, display_number);
+		}
+	}
+
+	/// What Steam needs to use the overlay; empty without one.
+	fn mangoapp_env(&self) -> Vec<(String, String)> {
+		self.mangoapp.as_ref().map(|m| m.env()).unwrap_or_default()
+	}
+
 	/// Fire the one-shot readiness handshake, if a consumer is waiting.
 	fn signal_ready(&mut self, xdisplay: Option<u32>) {
 		if let Some(ready) = self.ready.take() {
@@ -832,6 +854,7 @@ impl FerriscopeState {
 				xdisplay,
 				self.hdr,
 				self.config.steam,
+				self.mangoapp_env(),
 			));
 		}
 	}

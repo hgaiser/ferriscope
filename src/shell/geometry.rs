@@ -214,7 +214,8 @@ impl FerriscopeState {
 		// The role holder is transformed only while its output fill is active;
 		// a Steam overlay is always fit to the output, whether or not the role
 		// holder is scaled.
-		let fits_output = overlay.is_some() || (is_role && self.output_fill().is_some());
+		let fits_output = overlay.is_some_and(|overlay| overlay.role != crate::shell::OverlayLayer::External)
+			|| (is_role && self.output_fill().is_some());
 		if fits_output {
 			let source = if is_role {
 				self.role_source_size()

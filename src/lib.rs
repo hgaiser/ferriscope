@@ -174,6 +174,7 @@ mod frame;
 mod hdr;
 mod ime;
 mod keyboard;
+mod mangoapp;
 mod overlay;
 mod process;
 #[cfg(feature = "test-support")]

@@ -52,6 +52,10 @@ struct Cli {
 	#[arg(long)]
 	steam: bool,
 
+	/// Host Steam's performance overlay (`mangoapp`); needs `--steam` and `--xwayland`.
+	#[arg(long)]
+	mangoapp: bool,
+
 	/// XKB rules file for the seat keyboard (default: `XKB_DEFAULT_RULES`).
 	#[arg(long, default_value = "")]
 	xkb_rules: String,
@@ -136,6 +140,8 @@ fn main() -> ferriscope::Result<()> {
 		command: (!cli.command.is_empty()).then_some(cli.command),
 		xwayland: cli.xwayland,
 		steam: cli.steam,
+		mangoapp: cli.mangoapp,
+		mangoapp_dir: None,
 		hdr: cli.hdr,
 		seat: ferriscope::SeatConfig {
 			keyboard: ferriscope::KeyboardConfig {
