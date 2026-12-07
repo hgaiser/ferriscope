@@ -20,7 +20,7 @@
 
 use std::sync::{
 	Mutex,
-	atomic::{AtomicBool, AtomicU64, Ordering},
+	atomic::{AtomicU64, Ordering},
 };
 
 use smithay::{
@@ -42,7 +42,7 @@ use smithay::{
 };
 use wayland_server::{
 	Client, DataInit, DisplayHandle, New, Resource, WEnum,
-	backend::{ClientId, GlobalId},
+	backend::{ClientId, GlobalId, ObjectId},
 };
 
 use crate::{
@@ -203,9 +203,98 @@ fn edit_pending(surface: &WlSurface, edit: impl FnOnce(&mut SurfaceColour)) {
 	});
 }
 
-/// Marks a surface that already has a `wp_color_management_surface_v1`.
-#[derive(Default)]
-struct SurfaceExtension(AtomicBool);
+/// The live `wp_color_management_surface_v1` objects of a surface.
+///
+/// The protocol allows one object per surface (`surface_exists`). Under Wine's
+/// Wayland driver two parts of one client each make one on the same surface:
+/// the Vulkan driver's WSI for an SDR swapchain and Wine itself for an HDR
+/// swapchain. A game that makes its HDR swapchain with the SDR one as
+/// `oldSwapchain` has both alive for a moment, and the protocol error ended
+/// the game (issue #6). gamescope does not offer the protocol at all.
+///
+/// One object per manager binding is allowed, so the driver and Wine (which
+/// bind the manager each on their own) can share a surface while a second
+/// object through the same binding is still an error. The surface carries
+/// the description of the object that set one last. When that object unsets
+/// its description or is destroyed, the description of the object that set
+/// one before it applies.
+struct SurfaceExtensions<K> {
+	/// From least to most recently set.
+	objects: Vec<Extension<K>>,
+}
+
+struct Extension<K> {
+	object: K,
+	manager: K,
+	described: Option<ContentColour>,
+}
+
+impl<K> Default for SurfaceExtensions<K> {
+	fn default() -> Self {
+		Self { objects: Vec::new() }
+	}
+}
+
+impl<K: PartialEq> SurfaceExtensions<K> {
+	/// Add `object`, made through `manager`. `false` when that manager
+	/// already has an object for the surface.
+	fn add(&mut self, object: K, manager: K) -> bool {
+		if self.objects.iter().any(|extension| extension.manager == manager) {
+			return false;
+		}
+		// An object that has set nothing does not change the description.
+		self.objects.insert(
+			0,
+			Extension {
+				object,
+				manager,
+				described: None,
+			},
+		);
+		true
+	}
+
+	/// `object` set (or with `None`, unset) its description. Returns the
+	/// surface's description.
+	fn set(&mut self, object: &K, described: Option<ContentColour>) -> Option<ContentColour> {
+		if let Some(index) = self.objects.iter().position(|extension| extension.object == *object) {
+			let mut extension = self.objects.remove(index);
+			extension.described = described;
+			self.objects.push(extension);
+		}
+		self.described()
+	}
+
+	/// `object` was destroyed. Returns the surface's description.
+	fn remove(&mut self, object: &K) -> Option<ContentColour> {
+		self.objects.retain(|extension| extension.object != *object);
+		self.described()
+	}
+
+	fn described(&self) -> Option<ContentColour> {
+		self.objects.iter().rev().find_map(|extension| extension.described)
+	}
+}
+
+/// Run `edit` on the colour objects of `surface`.
+fn with_extensions<T>(surface: &WlSurface, edit: impl FnOnce(&mut SurfaceExtensions<ObjectId>) -> T) -> T {
+	with_states(surface, |states| {
+		states
+			.data_map
+			.insert_if_missing_threadsafe(Mutex::<SurfaceExtensions<ObjectId>>::default);
+		let extensions = states
+			.data_map
+			.get::<Mutex<SurfaceExtensions<ObjectId>>>()
+			.expect("inserted just above");
+		edit(&mut extensions.lock().unwrap())
+	})
+}
+
+/// `object` set (or unset) its description: update the surface's pending one.
+fn set_described(surface: &WlSurface, object: &ObjectId, described: Option<ContentColour>) {
+	let described = with_extensions(surface, |extensions| extensions.set(object, described));
+	edit_pending(surface, |state| state.described = described);
+}
 
 /// The colour management globals, kept so they live as long as the compositor.
 pub(crate) struct ColourManagementGlobals {
@@ -412,18 +501,18 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				data_init.init(id, OutputData { hdr: self.hdr });
 			},
 			Request::GetSurface { id, surface } => {
-				let first = with_states(&surface, |states| {
-					states.data_map.insert_if_missing_threadsafe(SurfaceExtension::default);
-					let marker = states.data_map.get::<SurfaceExtension>().expect("inserted just above");
-					!marker.0.swap(true, Ordering::AcqRel)
-				});
-				if !first {
+				let object = data_init.init(
+					id,
+					SurfaceData {
+						surface: surface.clone(),
+					},
+				);
+				if !with_extensions(&surface, |extensions| extensions.add(object.id(), resource.id())) {
 					resource.post_error(
 						Error::SurfaceExists,
 						"the surface already has a colour management object",
 					);
 				}
-				data_init.init(id, SurfaceData { surface });
 			},
 			Request::GetSurfaceFeedback { id, .. } => {
 				data_init.init(id, FeedbackData { hdr: self.hdr });
@@ -539,24 +628,21 @@ impl Dispatch2<WpColorManagementSurfaceV1, FerriscopeState> for SurfaceData {
 					.data::<ImageDescriptionData>()
 					.and_then(|data| data.colour);
 				match colour {
-					Some(colour) => edit_pending(&self.surface, |state| state.described = Some(colour)),
+					Some(colour) => set_described(&self.surface, &resource.id(), Some(colour)),
 					None => resource.post_error(Error::ImageDescription, "the image description is not ready"),
 				}
 			},
-			Request::UnsetImageDescription => edit_pending(&self.surface, |state| state.described = None),
+			Request::UnsetImageDescription => set_described(&self.surface, &resource.id(), None),
 			_ => {},
 		}
 	}
 
-	fn destroyed(&self, _state: &mut FerriscopeState, _client: ClientId, _resource: &WpColorManagementSurfaceV1) {
-		// Destroying the extension unsets the description on the next commit
-		// and lets the surface have another one.
-		edit_pending(&self.surface, |state| state.described = None);
-		with_states(&self.surface, |states| {
-			if let Some(marker) = states.data_map.get::<SurfaceExtension>() {
-				marker.0.store(false, Ordering::Release);
-			}
-		});
+	fn destroyed(&self, _state: &mut FerriscopeState, _client: ClientId, resource: &WpColorManagementSurfaceV1) {
+		// On the next commit the surface takes the description of the object
+		// that set one before this one, or none, and the manager may make
+		// another object for it.
+		let described = with_extensions(&self.surface, |extensions| extensions.remove(&resource.id()));
+		edit_pending(&self.surface, |state| state.described = described);
 	}
 }
 
@@ -885,6 +971,73 @@ impl Dispatch2<FrogColorManagedSurface, FerriscopeState> for FrogSurfaceData {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn colour(kind: ContentKind) -> Option<ContentColour> {
+		Some(ContentColour {
+			kind,
+			metadata: ContentMetadata::default(),
+		})
+	}
+
+	/// Wine's case from issue #6: the driver's SDR object (manager 1) is alive
+	/// when Wine (manager 2) sets HDR10, then the driver's object goes.
+	#[test]
+	fn the_last_description_survives_an_older_object() {
+		let mut extensions = SurfaceExtensions::default();
+		assert!(extensions.add(10, 1));
+		assert_eq!(extensions.set(&10, colour(ContentKind::Sdr)), colour(ContentKind::Sdr));
+		assert!(extensions.add(20, 2));
+		assert_eq!(
+			extensions.described(),
+			colour(ContentKind::Sdr),
+			"a new object changes nothing"
+		);
+		assert_eq!(extensions.set(&20, colour(ContentKind::Pq)), colour(ContentKind::Pq));
+		assert_eq!(extensions.remove(&10), colour(ContentKind::Pq));
+		assert_eq!(extensions.remove(&20), None);
+	}
+
+	/// The reverse order: the object that set last goes first, and the older
+	/// description applies again.
+	#[test]
+	fn the_older_description_applies_when_the_last_object_goes() {
+		let mut extensions = SurfaceExtensions::default();
+		assert!(extensions.add(10, 1));
+		extensions.set(&10, colour(ContentKind::Pq));
+		assert!(extensions.add(20, 2));
+		extensions.set(&20, colour(ContentKind::Sdr));
+		assert_eq!(extensions.remove(&20), colour(ContentKind::Pq));
+		assert_eq!(extensions.remove(&10), None);
+	}
+
+	#[test]
+	fn an_unset_withdraws_only_its_own_description() {
+		let mut extensions = SurfaceExtensions::default();
+		extensions.add(10, 1);
+		extensions.set(&10, colour(ContentKind::Pq));
+		extensions.add(20, 2);
+		extensions.set(&20, colour(ContentKind::ScRgb));
+		assert_eq!(extensions.set(&20, None), colour(ContentKind::Pq));
+		assert_eq!(extensions.set(&10, None), None);
+	}
+
+	#[test]
+	fn a_single_object_that_unsets_leaves_no_description() {
+		let mut extensions = SurfaceExtensions::default();
+		extensions.add(10, 1);
+		extensions.set(&10, colour(ContentKind::Pq));
+		assert_eq!(extensions.set(&10, None), None);
+	}
+
+	#[test]
+	fn one_object_per_manager() {
+		let mut extensions = SurfaceExtensions::default();
+		assert!(extensions.add(10, 1));
+		assert!(!extensions.add(11, 1));
+		assert!(extensions.add(20, 2));
+		extensions.remove(&10);
+		assert!(extensions.add(12, 1), "the manager may make another after a destroy");
+	}
 
 	fn pq_builder() -> ParamsBuilder {
 		ParamsBuilder {

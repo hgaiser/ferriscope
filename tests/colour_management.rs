@@ -411,6 +411,32 @@ fn setting_a_parameter_twice_is_a_protocol_error() {
 	assert_eq!(code, wp_image_description_creator_params_v1::Error::AlreadySet as u32);
 }
 
+/// Under Wine's Wayland driver, the Vulkan driver and Wine bind the manager
+/// each on their own and can both have an object for one surface (issue #6).
+#[test]
+#[ignore = "requires GPU"]
+fn objects_for_one_surface_from_two_manager_bindings_are_allowed() {
+	let session = Session::start(true);
+	let mut client = session.client();
+	let driver = client.manager();
+	let wine = client.manager();
+	let qh = client.qh();
+	let surface = client.surface();
+	let sdr = driver.get_surface(&surface, &qh, ());
+	let srgb = creator(&mut client, &driver, TransferFunction::Gamma22, Primaries::Srgb).create(&qh, ());
+	sdr.set_image_description(&srgb, RenderIntent::Perceptual);
+	let hdr = wine.get_surface(&surface, &qh, ());
+	let pq = creator(&mut client, &wine, TransferFunction::St2084Pq, Primaries::Bt2020).create(&qh, ());
+	hdr.set_image_description(&pq, RenderIntent::Perceptual);
+	surface.commit();
+	client.roundtrip().expect("two bindings may each have an object");
+	sdr.destroy();
+	surface.commit();
+	client.roundtrip().expect("roundtrip");
+	let _again = driver.get_surface(&surface, &qh, ());
+	client.roundtrip().expect("a destroyed object frees its binding");
+}
+
 #[test]
 #[ignore = "requires GPU"]
 fn a_second_colour_management_object_for_a_surface_is_a_protocol_error() {
