@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.5.1] - 2026-12-07
+
+### Fixed
+
+- Stop ending Windows games under Wine's Wayland driver when they switch to HDR: the Vulkan driver and Wine may now each have a colour management object on the same surface, and the description set last applies. (#6)
+
 ## [v0.5.0] - 2026-12-05
 
 ### Added
