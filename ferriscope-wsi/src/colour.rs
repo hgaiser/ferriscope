@@ -24,6 +24,23 @@ pub fn is_hdr_colour_space(space: ColorSpaceKHR) -> bool {
 /// The colour space every swapchain is created with at the driver.
 pub const DRIVER_COLOUR_SPACE: ColorSpaceKHR = ColorSpaceKHR::SRGB_NONLINEAR;
 
+/// The colour space a swapchain the application asked with `asked` is created
+/// with at the driver: [`DRIVER_COLOUR_SPACE`], except pass-through on a native
+/// Wayland surface.
+///
+/// Wine's Wayland driver presents an FP16 linear (scRGB) image with
+/// pass-through and describes the surface itself through
+/// `wp_color_management_v1`. With sRGB, the driver's Wayland WSI describes the
+/// same surface as sRGB on top of Wine's description, and the compositor shows
+/// the linear image as sRGB: oversaturated colours, and never HDR.
+pub fn driver_colour_space(native_wayland: bool, asked: ColorSpaceKHR) -> ColorSpaceKHR {
+	if native_wayland && asked == ColorSpaceKHR::PASS_THROUGH_EXT {
+		asked
+	} else {
+		DRIVER_COLOUR_SPACE
+	}
+}
+
 /// Run a Vulkan two-call enumeration (`call`) and append `extra` to its
 /// results (`vkroots::helpers::append`).
 ///
@@ -212,6 +229,26 @@ mod tests {
 	#[test]
 	fn the_driver_always_gets_srgb() {
 		assert_eq!(DRIVER_COLOUR_SPACE, ColorSpaceKHR::SRGB_NONLINEAR);
+	}
+
+	#[test]
+	fn pass_through_stays_only_on_native_wayland() {
+		assert_eq!(
+			driver_colour_space(true, ColorSpaceKHR::PASS_THROUGH_EXT),
+			ColorSpaceKHR::PASS_THROUGH_EXT
+		);
+		assert_eq!(
+			driver_colour_space(false, ColorSpaceKHR::PASS_THROUGH_EXT),
+			DRIVER_COLOUR_SPACE
+		);
+		assert_eq!(
+			driver_colour_space(true, ColorSpaceKHR::HDR10_ST2084_EXT),
+			DRIVER_COLOUR_SPACE
+		);
+		assert_eq!(
+			driver_colour_space(true, ColorSpaceKHR::SRGB_NONLINEAR),
+			DRIVER_COLOUR_SPACE
+		);
 	}
 
 	#[test]
