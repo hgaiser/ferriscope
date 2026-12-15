@@ -226,6 +226,7 @@ impl FerriscopeState {
 		if !self.cursor_suspension.check(now) {
 			return;
 		}
+		self.report_cursor();
 		let steam_input = self
 			.focus
 			.input_focus_id()

@@ -640,8 +640,9 @@ impl FerriscopeState {
 	/// coincide up to rounding.
 	pub(in crate::shell) fn cursor_render_target(&self) -> Option<(WlSurface, Point<i32, Physical>)> {
 		// `MouseCursor::paint` returns early while `bCursorHidden`
-		// (`steamcompmgr.cpp:2327`).
-		if self.cursor_suspension.hidden() {
+		// (`steamcompmgr.cpp:2327`). An embedder that draws the cursor itself
+		// gets it apart from the frames.
+		if self.cursor_suspension.hidden() || self.cursor_separate {
 			return None;
 		}
 		let surface = self.cursor_state.image()?.surface.clone();

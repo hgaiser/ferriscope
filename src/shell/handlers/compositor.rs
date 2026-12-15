@@ -47,6 +47,10 @@ impl CompositorHandler for FerriscopeState {
 
 	fn commit(&mut self, surface: &WlSurface) {
 		on_commit_buffer_handler::<Self>(surface);
+		// A new image on the cursor surface.
+		if self.cursor_separate && self.cursor_state.image().is_some_and(|image| &image.surface == surface) {
+			self.report_cursor();
+		}
 		self.commit_popup(surface);
 		self.commit_layer(surface);
 		let now = std::time::Instant::now();

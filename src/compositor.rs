@@ -111,6 +111,10 @@ pub struct CompositorHandles {
 	pub clipboard: ClipboardSender,
 	/// What the session's apps copy: text or a PNG.
 	pub copies: ClipboardReceiver,
+	/// Ask for the cursor apart from the frames.
+	pub cursor: CursorControl,
+	/// The cursor, while it is apart from the frames.
+	pub cursor_updates: CursorReceiver,
 	/// One-shot readiness handshake; fires after the socket is live.
 	pub ready: Receiver<Ready>,
 }
@@ -207,6 +211,74 @@ impl ClipboardReceiver {
 	}
 }
 
+/// A cursor image: straight (not premultiplied) RGBA in sRGB, rows top to bottom.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CursorImageData {
+	/// Width in pixels.
+	pub width: u32,
+	/// Height in pixels.
+	pub height: u32,
+	/// The hotspot's column, less than `width`.
+	pub hotspot_x: u32,
+	/// The hotspot's row, less than `height`.
+	pub hotspot_y: u32,
+	/// `width` × `height` × 4 bytes.
+	pub rgba: Vec<u8>,
+}
+
+/// A change of the cursor, while it is apart from the frames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CursorUpdate {
+	/// No cursor is shown.
+	Hidden,
+	/// A cursor is shown whose image is not available (not in shared memory, or in a format or
+	/// size that is not exported): draw a default pointer.
+	Default,
+	/// This image is shown.
+	Image(CursorImageData),
+	/// The pointer (the image's hotspot) is at `x`, `y` in output pixels.
+	Position {
+		/// Column in output pixels.
+		x: i32,
+		/// Row in output pixels.
+		y: i32,
+		/// Whether a cursor is shown.
+		visible: bool,
+	},
+}
+
+/// Takes the cursor out of the frames, for an embedder that draws it itself.
+#[derive(Clone)]
+pub struct CursorControl(calloop::channel::Sender<bool>);
+
+impl CursorControl {
+	/// With `true`, frames leave the cursor out and [`CursorReceiver`] gets its state, the
+	/// current state at once; with `false`, frames show it again. `true` again reports the
+	/// whole state again.
+	///
+	/// Fails once the compositor has shut down.
+	pub fn set_separate(&self, separate: bool) -> Result<()> {
+		self.0
+			.send(separate)
+			.map_err(|_| Error::Wayland("cursor channel closed".into()))
+	}
+}
+
+/// The cursor's changes while it is apart from the frames.
+pub struct CursorReceiver(mpsc::Receiver<CursorUpdate>);
+
+impl CursorReceiver {
+	/// Wait for the next change. `None` once the compositor has shut down.
+	pub fn recv(&self) -> Option<CursorUpdate> {
+		self.0.recv().ok()
+	}
+
+	/// The next change, if there is one.
+	pub fn try_recv(&self) -> Option<CursorUpdate> {
+		self.0.try_recv().ok()
+	}
+}
+
 /// Clonable handle that stops a [`Compositor`] from any thread.
 ///
 /// Obtained from [`Compositor::stop_handle`]. It lets one thread block in
@@ -253,6 +325,8 @@ impl Compositor {
 		let (mode_tx, mode_rx) = calloop::channel::channel::<DisplayMode>();
 		let (clipboard_tx, clipboard_rx) = calloop::channel::channel::<ClipboardData>();
 		let (copies_tx, copies_rx) = mpsc::channel::<ClipboardData>();
+		let (cursor_tx, cursor_rx) = calloop::channel::channel::<bool>();
+		let (cursor_updates_tx, cursor_updates_rx) = mpsc::channel::<CursorUpdate>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
 		let stop = Arc::new(AtomicBool::new(false));
@@ -274,6 +348,8 @@ impl Compositor {
 					mode: mode_rx,
 					clipboard: clipboard_rx,
 					copies: copies_tx,
+					cursor: cursor_rx,
+					cursor_updates: cursor_updates_tx,
 					ready: ready_tx,
 					signal: signal_tx,
 					stop: thread_stop,
@@ -313,6 +389,8 @@ impl Compositor {
 				mode: ModeSender(mode_tx),
 				clipboard: ClipboardSender(clipboard_tx),
 				copies: ClipboardReceiver(copies_rx),
+				cursor: CursorControl(cursor_tx),
+				cursor_updates: CursorReceiver(cursor_updates_rx),
 				ready: ready_rx,
 			},
 		))

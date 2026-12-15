@@ -79,6 +79,7 @@ use crate::{
 
 mod clipboard;
 mod content;
+mod cursor_export;
 mod fifo;
 mod focus_pass;
 mod geometry;
@@ -300,6 +301,14 @@ pub struct FerriscopeState {
 	host_clipboard: Option<crate::compositor::ClipboardData>,
 	/// Where the apps' copies go.
 	copies: Option<std::sync::mpsc::Sender<crate::compositor::ClipboardData>>,
+	/// Requests for the cursor apart from the frames; taken when the sources are inserted.
+	cursor_control: Option<calloop::channel::Channel<bool>>,
+	/// Where the cursor's changes go while it is apart from the frames.
+	cursor_updates: Option<std::sync::mpsc::Sender<crate::compositor::CursorUpdate>>,
+	/// Whether the cursor is apart from the frames.
+	cursor_separate: bool,
+	/// What was last reported about the cursor.
+	cursor_reported: cursor_export::Reported,
 	/// One-shot readiness handshake; taken when it fires.
 	ready: Option<std::sync::mpsc::SyncSender<Ready>>,
 	/// Wayland display name, mirrored into [`Ready`].
@@ -355,6 +364,10 @@ pub(crate) struct Endpoints {
 	pub clipboard: calloop::channel::Channel<crate::compositor::ClipboardData>,
 	/// Where the apps' copies go.
 	pub copies: std::sync::mpsc::Sender<crate::compositor::ClipboardData>,
+	/// Requests for the cursor apart from the frames.
+	pub cursor: calloop::channel::Channel<bool>,
+	/// Where the cursor's changes go.
+	pub cursor_updates: std::sync::mpsc::Sender<crate::compositor::CursorUpdate>,
 	/// One-shot ready signal.
 	pub ready: std::sync::mpsc::SyncSender<Ready>,
 	/// Hand-off point for the event loop's stop signal.
@@ -419,6 +432,8 @@ impl FerriscopeState {
 			mode: mode_changes,
 			clipboard,
 			copies,
+			cursor: cursor_control,
+			cursor_updates,
 			ready,
 			signal: _,
 			stop,
@@ -673,6 +688,10 @@ impl FerriscopeState {
 			clipboard: Some(clipboard),
 			host_clipboard: None,
 			copies: Some(copies),
+			cursor_control: Some(cursor_control),
+			cursor_updates: Some(cursor_updates),
+			cursor_separate: false,
+			cursor_reported: cursor_export::Reported::default(),
 			ready: Some(ready),
 			wayland_display,
 			hdr: config_hdr,
@@ -798,7 +817,10 @@ impl FerriscopeState {
 			event_loop
 				.handle()
 				.insert_source(input, |event, _, state: &mut Self| match event {
-					calloop::channel::Event::Msg(event) => state.apply_input(event),
+					calloop::channel::Event::Msg(event) => {
+						state.apply_input(event);
+						state.report_cursor();
+					},
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Input(format!("insert input channel: {e:?}")))?;
@@ -822,6 +844,16 @@ impl FerriscopeState {
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Wayland(format!("insert clipboard channel: {e:?}")))?;
+		}
+
+		if let Some(cursor) = self.cursor_control.take() {
+			event_loop
+				.handle()
+				.insert_source(cursor, |event, _, state: &mut Self| match event {
+					calloop::channel::Event::Msg(separate) => state.set_cursor_separate(separate),
+					calloop::channel::Event::Closed => {},
+				})
+				.map_err(|e| Error::Wayland(format!("insert cursor channel: {e:?}")))?;
 		}
 
 		Ok(())

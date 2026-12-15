@@ -193,8 +193,8 @@ pub use colour_meta::{
 	MatrixCoefficients, TransferFunction,
 };
 pub use compositor::{
-	ClipboardData, ClipboardReceiver, ClipboardSender, Compositor, CompositorHandles, DisplayMode, InputSender,
-	ModeSender, Ready, StopHandle, run,
+	ClipboardData, ClipboardReceiver, ClipboardSender, Compositor, CompositorHandles, CursorControl, CursorImageData,
+	CursorReceiver, CursorUpdate, DisplayMode, InputSender, ModeSender, Ready, StopHandle, run,
 };
 #[cfg(feature = "test-support")]
 pub use config::RecorderOutput;

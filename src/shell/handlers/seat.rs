@@ -190,6 +190,7 @@ impl SeatHandler for FerriscopeState {
 			},
 		}
 		self.cursor_state.set_status(&image);
+		self.report_cursor();
 	}
 }
 
@@ -200,6 +201,7 @@ impl TabletSeatHandler for FerriscopeState {
 		// The pen drives the same cursor as the pointer, so a tool cursor set by
 		// the focused client (Xwayland sets one for X windows) replaces it.
 		self.cursor_state.set_status(&image);
+		self.report_cursor();
 	}
 }
 
