@@ -296,6 +296,13 @@ impl FerriscopeState {
 			}
 		}
 		self.focus.base = picked.global.focus.and_then(|id| self.windows.window(id)).cloned();
+		let app_focused = self.focus.base.is_some();
+		if app_focused != self.app_focused {
+			self.app_focused = app_focused;
+			if let Some(updates) = &self.focus_updates {
+				let _ = updates.send(app_focused);
+			}
+		}
 	}
 
 	/// Move the fullscreen state to the window that should carry it.

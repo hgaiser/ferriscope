@@ -308,6 +308,10 @@ pub struct FerriscopeState {
 	cursor_control: Option<calloop::channel::Channel<bool>>,
 	/// Where the cursor's changes go while it is apart from the frames.
 	cursor_updates: Option<std::sync::mpsc::Sender<crate::compositor::CursorUpdate>>,
+	/// Where the changes of [`Self::app_focused`] go.
+	focus_updates: Option<std::sync::mpsc::Sender<bool>>,
+	/// Whether an app window had the focus at the last focus pass.
+	app_focused: bool,
 	/// The embedder's frame pacing; taken when the sources are inserted.
 	pacing: Option<calloop::channel::Channel<crate::compositor::FramePacing>>,
 	/// Whether the cursor is apart from the frames.
@@ -373,6 +377,8 @@ pub(crate) struct Endpoints {
 	pub cursor: calloop::channel::Channel<bool>,
 	/// Where the cursor's changes go.
 	pub cursor_updates: std::sync::mpsc::Sender<crate::compositor::CursorUpdate>,
+	/// Where the changes of the app focus go.
+	pub focus_updates: std::sync::mpsc::Sender<bool>,
 	/// The embedder's frame pacing.
 	pub pacing: calloop::channel::Channel<crate::compositor::FramePacing>,
 	/// One-shot ready signal.
@@ -441,6 +447,7 @@ impl FerriscopeState {
 			copies,
 			cursor: cursor_control,
 			cursor_updates,
+			focus_updates,
 			pacing,
 			ready,
 			signal: _,
@@ -699,6 +706,8 @@ impl FerriscopeState {
 			copies: Some(copies),
 			cursor_control: Some(cursor_control),
 			cursor_updates: Some(cursor_updates),
+			focus_updates: Some(focus_updates),
+			app_focused: false,
 			pacing: Some(pacing),
 			cursor_separate: false,
 			cursor_reported: cursor_export::Reported::default(),

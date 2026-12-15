@@ -680,3 +680,43 @@ fn wayland_focus_moves_to_next_window() {
 	started.client.shutdown();
 	assert!(started.guard.stop(), "compositor stopped cleanly");
 }
+
+/// The embedder learns when an app window takes the focus and when none has it.
+#[test]
+#[ignore = "requires GPU; native Wayland client mapping and destroying a toplevel"]
+fn wayland_focus_reaches_the_embedder() {
+	let mut started = support::start(support::ClientOptions::default());
+	let focus = |started: &support::Started| {
+		let deadline = std::time::Instant::now() + POINTER_TIMEOUT;
+		while std::time::Instant::now() < deadline {
+			if let Some(focused) = started._handles.focus.try_recv() {
+				return Some(focused);
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
+		None
+	};
+
+	assert_eq!(
+		focus(&started),
+		Some(true),
+		"the mapped window's focus was not reported"
+	);
+	assert!(
+		started.client.command(CommandKind::DestroyParent),
+		"destroy command serviced"
+	);
+	assert_eq!(
+		focus(&started),
+		Some(false),
+		"the destroyed window's focus was not taken back"
+	);
+	assert!(
+		started.client.command(CommandKind::CreateSecondToplevel),
+		"second toplevel command serviced"
+	);
+	assert_eq!(focus(&started), Some(true), "the next window's focus was not reported");
+
+	started.client.shutdown();
+	assert!(started.guard.stop(), "compositor stopped cleanly");
+}

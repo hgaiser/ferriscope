@@ -116,6 +116,8 @@ pub struct CompositorHandles {
 	pub cursor: CursorControl,
 	/// The cursor, while it is apart from the frames.
 	pub cursor_updates: CursorReceiver,
+	/// Whether an app window has the focus, at each change.
+	pub focus: FocusReceiver,
 	/// Move the clients' frame clock, to time frames for a remote display.
 	pub pacing: PacingSender,
 	/// One-shot readiness handshake; fires after the socket is live.
@@ -288,6 +290,22 @@ impl CursorReceiver {
 	}
 }
 
+/// The changes of whether an app window has the focus: `true` when one takes it, `false` when
+/// none has it any more. The first change is `true` when the first window comes up.
+pub struct FocusReceiver(mpsc::Receiver<bool>);
+
+impl FocusReceiver {
+	/// Wait for the next change. `None` once the compositor has shut down.
+	pub fn recv(&self) -> Option<bool> {
+		self.0.recv().ok()
+	}
+
+	/// The next change, if there is one.
+	pub fn try_recv(&self) -> Option<bool> {
+		self.0.try_recv().ok()
+	}
+}
+
 /// The clients' frame clock, as an embedder wants it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FramePacing {
@@ -363,6 +381,7 @@ impl Compositor {
 		let (copies_tx, copies_rx) = mpsc::channel::<ClipboardData>();
 		let (cursor_tx, cursor_rx) = calloop::channel::channel::<bool>();
 		let (cursor_updates_tx, cursor_updates_rx) = mpsc::channel::<CursorUpdate>();
+		let (focus_tx, focus_rx) = mpsc::channel::<bool>();
 		let (pacing_tx, pacing_rx) = calloop::channel::channel::<FramePacing>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
@@ -387,6 +406,7 @@ impl Compositor {
 					copies: copies_tx,
 					cursor: cursor_rx,
 					cursor_updates: cursor_updates_tx,
+					focus_updates: focus_tx,
 					pacing: pacing_rx,
 					ready: ready_tx,
 					signal: signal_tx,
@@ -429,6 +449,7 @@ impl Compositor {
 				copies: ClipboardReceiver(copies_rx),
 				cursor: CursorControl(cursor_tx),
 				cursor_updates: CursorReceiver(cursor_updates_rx),
+				focus: FocusReceiver(focus_rx),
 				pacing: PacingSender(pacing_tx),
 				ready: ready_rx,
 			},
