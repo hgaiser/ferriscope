@@ -87,6 +87,15 @@ pub struct CompositorConfig {
 	/// `FrameInfo::colour` describing them. When off the output is always SDR
 	/// 8-bit. The embedder enables it only when its client can display HDR.
 	pub hdr: bool,
+	/// The luminance of the display the frames are shown on, when the embedder
+	/// knows it; default `None`.
+	///
+	/// Only used with [`Self::hdr`]: the colour management protocols then give
+	/// it to applications as the target of the preferred HDR description
+	/// (`wp_image_description_info_v1`'s `target_luminance`, `target_max_cll`
+	/// and `target_max_fall`, and frog's `preferred_metadata`), so they can
+	/// tone-map to that display. `None` reports a generic 1000 cd/m2 display.
+	pub display_luminance: Option<DisplayLuminance>,
 	/// Keyboard, touch and cursor behaviour.
 	pub seat: SeatConfig,
 	/// Where composited frames go and how they are produced.
@@ -115,12 +124,27 @@ impl Default for CompositorConfig {
 			mangoapp: false,
 			mangoapp_dir: None,
 			hdr: false,
+			display_luminance: None,
 			seat: SeatConfig::default(),
 			output: FrameOutput::default(),
 			#[cfg(feature = "test-support")]
 			control_socket: None,
 		}
 	}
+}
+
+/// The luminance range of an HDR display, in the units of the colour
+/// management protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayLuminance {
+	/// The darkest level the display shows, in 0.0001 cd/m2.
+	pub min: u32,
+	/// The brightest level the display shows in a small area, in cd/m2; also
+	/// reported as the target maximum content light level.
+	pub max: u32,
+	/// The brightest level the display holds over the whole frame, in cd/m2;
+	/// reported as the target maximum frame-average light level.
+	pub max_frame_average: u32,
 }
 
 /// The seat: keyboard layout, touch behaviour and cursor auto-hide.

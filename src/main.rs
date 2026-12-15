@@ -143,6 +143,7 @@ fn main() -> ferriscope::Result<()> {
 		mangoapp: cli.mangoapp,
 		mangoapp_dir: None,
 		hdr: cli.hdr,
+		display_luminance: None,
 		seat: ferriscope::SeatConfig {
 			keyboard: ferriscope::KeyboardConfig {
 				rules: cli.xkb_rules,

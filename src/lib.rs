@@ -199,7 +199,7 @@ pub use compositor::{
 };
 #[cfg(feature = "test-support")]
 pub use config::RecorderOutput;
-pub use config::{ChannelOutput, CompositorConfig, FrameOutput, SeatConfig};
+pub use config::{ChannelOutput, CompositorConfig, DisplayLuminance, FrameOutput, SeatConfig};
 pub use delivery::{FrameReceiver, RecvError, RecvTimeoutError, TryRecvError};
 pub use error::{Error, Result};
 pub use frame::{DmaBufFrame, Frame, FrameData, FrameInfo};

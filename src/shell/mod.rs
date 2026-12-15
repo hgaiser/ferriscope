@@ -616,7 +616,7 @@ impl FerriscopeState {
 		let cursor_hide_time = config.seat.cursor_hide_time;
 		let touch_click_mode = config.seat.touch_click_mode;
 		let config_hdr = config.hdr;
-		let colour_globals = ColourManagementGlobals::new(&display_handle, config_hdr);
+		let colour_globals = ColourManagementGlobals::new(&display_handle, config_hdr, config.display_luminance);
 
 		let mut state = Self {
 			config,

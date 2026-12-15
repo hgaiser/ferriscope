@@ -18,11 +18,11 @@ use std::{
 	time::Duration,
 };
 
-use ferriscope::{Compositor, CompositorConfig, CompositorHandles, Ready};
+use ferriscope::{Compositor, CompositorConfig, CompositorHandles, DisplayLuminance, Ready};
 use wayland_client::{
 	Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
 	globals::{GlobalList, GlobalListContents, registry_queue_init},
-	protocol::{wl_compositor, wl_registry, wl_surface},
+	protocol::{wl_compositor, wl_output, wl_registry, wl_surface},
 };
 use wayland_protocols::wp::color_management::v1::client::{
 	wp_color_management_output_v1, wp_color_management_surface_feedback_v1, wp_color_management_surface_v1,
@@ -69,6 +69,11 @@ struct Session {
 
 impl Session {
 	fn start(hdr: bool) -> Self {
+		Self::start_for(hdr, None)
+	}
+
+	/// A session whose output is shown on a display of `display_luminance`.
+	fn start_for(hdr: bool, display_luminance: Option<DisplayLuminance>) -> Self {
 		let nanos = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
 			.map(|d| d.as_nanos())
@@ -78,6 +83,7 @@ impl Session {
 			width: 320,
 			height: 240,
 			hdr,
+			display_luminance,
 			output: ferriscope::FrameOutput::Recorder(ferriscope::RecorderOutput {
 				dir: Some(record_dir.clone()),
 				max_frames: Some(1),
@@ -124,6 +130,7 @@ struct Heard {
 	info: Vec<String>,
 	info_done: bool,
 	frog_preferred: Option<(WEnum<frog_color_managed_surface::TransferFunction>, u32, u32)>,
+	frog_max_frame_average: Option<u32>,
 }
 
 struct State {
@@ -260,6 +267,15 @@ impl Dispatch<WpImageDescriptionInfoV1, ()> for State {
 				.heard
 				.info
 				.push(format!("luminances {min_lum} {max_lum} {reference_lum}")),
+			wp_image_description_info_v1::Event::TargetLuminance { min_lum, max_lum } => {
+				state.heard.info.push(format!("target_luminance {min_lum} {max_lum}"))
+			},
+			wp_image_description_info_v1::Event::TargetMaxCll { max_cll } => {
+				state.heard.info.push(format!("target_max_cll {max_cll}"))
+			},
+			wp_image_description_info_v1::Event::TargetMaxFall { max_fall } => {
+				state.heard.info.push(format!("target_max_fall {max_fall}"))
+			},
 			wp_image_description_info_v1::Event::Done => state.heard.info_done = true,
 			_ => {},
 		}
@@ -279,14 +295,17 @@ impl Dispatch<frog_color_managed_surface::FrogColorManagedSurface, ()> for State
 			transfer_function,
 			max_luminance,
 			min_luminance,
+			max_full_frame_luminance,
 			..
 		} = event;
 		state.heard.frog_preferred = Some((transfer_function, max_luminance, min_luminance));
+		state.heard.frog_max_frame_average = Some(max_full_frame_luminance);
 	}
 }
 
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore wl_output::WlOutput);
 delegate_noop!(State: ignore wp_color_management_surface_v1::WpColorManagementSurfaceV1);
 delegate_noop!(State: ignore wp_color_management_output_v1::WpColorManagementOutputV1);
 delegate_noop!(State: ignore wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1);
@@ -533,5 +552,73 @@ fn frog_surfaces_get_the_preferred_metadata() {
 		} else {
 			assert_eq!(tf, WEnum::Value(frog_color_managed_surface::TransferFunction::Gamma22));
 		}
+	}
+}
+
+/// A 600 cd/m2 display with a 0.05 cd/m2 black and a 240 cd/m2 full-frame level.
+const DISPLAY: DisplayLuminance = DisplayLuminance {
+	min: 500,
+	max: 600,
+	max_frame_average: 240,
+};
+
+/// The `target_*` lines of the preferred description, from the surface
+/// feedback and from the output.
+fn preferred_targets(display_luminance: Option<DisplayLuminance>, hdr: bool) -> [Vec<String>; 2] {
+	let session = Session::start_for(hdr, display_luminance);
+	let mut client = session.client();
+	let manager = client.manager();
+	let qh = client.qh();
+	let surface = client.surface();
+	let feedback = manager.get_surface_feedback(&surface, &qh, ());
+	let _info = feedback.get_preferred(&qh, ()).get_information(&qh, ());
+	client.roundtrip().expect("roundtrip");
+	let from_feedback = std::mem::take(&mut client.state.heard.info);
+	let output: wl_output::WlOutput = client.globals.bind(&qh, 1..=4, ()).expect("wl_output");
+	let _info = manager
+		.get_output(&output, &qh, ())
+		.get_image_description(&qh, ())
+		.get_information(&qh, ());
+	client.roundtrip().expect("roundtrip");
+	let from_output = std::mem::take(&mut client.state.heard.info);
+	[from_feedback, from_output].map(|info| info.into_iter().filter(|line| line.starts_with("target_")).collect())
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn the_preferred_description_targets_the_display() {
+	for targets in preferred_targets(Some(DISPLAY), true) {
+		assert_eq!(
+			targets,
+			["target_luminance 500 600", "target_max_cll 600", "target_max_fall 240"]
+		);
+	}
+	// Without a display: a generic 1000 cd/m2 one, with no light levels.
+	for targets in preferred_targets(None, true) {
+		assert_eq!(targets, ["target_luminance 50 1000"]);
+	}
+	// An SDR session stays sRGB.
+	for targets in preferred_targets(Some(DISPLAY), false) {
+		assert_eq!(targets, ["target_luminance 2000 80"]);
+	}
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn frog_surfaces_get_the_display_as_preferred_metadata() {
+	for (display_luminance, expected) in [(Some(DISPLAY), (600, 500, 240)), (None, (1000, 50, 400))] {
+		let session = Session::start_for(true, display_luminance);
+		let mut client = session.client();
+		let qh = client.qh();
+		let factory: frog_color_management_factory_v1::FrogColorManagementFactoryV1 = client
+			.globals
+			.bind(&qh, 1..=1, ())
+			.expect("frog_color_management_factory_v1");
+		let surface = client.surface();
+		let _managed = factory.get_color_managed_surface(&surface, &qh, ());
+		client.roundtrip().expect("roundtrip");
+		let (_, max, min) = client.state.heard.frog_preferred.expect("preferred_metadata");
+		let full_frame = client.state.heard.frog_max_frame_average.expect("preferred_metadata");
+		assert_eq!((max, min, full_frame), expected);
 	}
 }

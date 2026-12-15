@@ -10,7 +10,8 @@
 //! described, and the shell decides what the output carries.
 //!
 //! The compositor reports one preferred description for every surface and
-//! output: HDR10 when HDR is enabled, sRGB otherwise. HDR features and
+//! output: HDR10 when HDR is enabled, sRGB otherwise; an HDR one targets the
+//! embedder's display luminance when it gave one. HDR features and
 //! encodings are advertised only when HDR is enabled, so a client never
 //! believes it can present HDR to an SDR session.
 //!
@@ -46,6 +47,7 @@ use wayland_server::{
 };
 
 use crate::{
+	config::DisplayLuminance,
 	hdr::{ContentColour, ContentKind, ContentMetadata},
 	shell::FerriscopeState,
 	swapchain::{HdrMetadata, protocol_bindings},
@@ -304,13 +306,16 @@ pub(crate) struct ColourManagementGlobals {
 
 impl ColourManagementGlobals {
 	/// Advertise `wp_color_manager_v1` and `frog_color_management_factory_v1`.
-	/// `hdr` says whether the session carries HDR.
-	pub(crate) fn new(display: &DisplayHandle, hdr: bool) -> Self {
+	/// `hdr` says whether the session carries HDR; `luminance` is the target
+	/// display's, reported in the preferred HDR description when known.
+	pub(crate) fn new(display: &DisplayHandle, hdr: bool, luminance: Option<DisplayLuminance>) -> Self {
+		let preferred = Preferred { hdr, luminance };
 		Self {
-			_manager: display.create_global::<FerriscopeState, WpColorManagerV1, ManagerData>(3, ManagerData { hdr }),
+			_manager: display
+				.create_global::<FerriscopeState, WpColorManagerV1, ManagerData>(3, ManagerData { preferred }),
 			_frog: display.create_global::<FerriscopeState, FrogColorManagementFactoryV1, FrogFactoryData>(
 				1,
-				FrogFactoryData { hdr },
+				FrogFactoryData { preferred },
 			),
 		}
 	}
@@ -319,7 +324,15 @@ impl ColourManagementGlobals {
 /// User data of the manager global and object.
 #[derive(Clone, Copy)]
 pub(crate) struct ManagerData {
+	preferred: Preferred,
+}
+
+/// What the compositor prefers: HDR or SDR, and for HDR the target display's
+/// luminance when the embedder gave it.
+#[derive(Clone, Copy)]
+pub(crate) struct Preferred {
 	hdr: bool,
+	luminance: Option<DisplayLuminance>,
 }
 
 /// User data of a `wp_color_management_surface_v1`.
@@ -329,12 +342,12 @@ pub(crate) struct SurfaceData {
 
 /// User data of a `wp_color_management_output_v1`.
 pub(crate) struct OutputData {
-	hdr: bool,
+	preferred: Preferred,
 }
 
 /// User data of a `wp_color_management_surface_feedback_v1`.
 pub(crate) struct FeedbackData {
-	hdr: bool,
+	preferred: Preferred,
 }
 
 /// User data of a `wp_image_description_creator_params_v1`.
@@ -351,8 +364,8 @@ pub(crate) struct ImageDescriptionData {
 	/// The described colour; `None` when creation failed.
 	colour: Option<ContentColour>,
 	/// Whether `get_information` is allowed: only for the compositor's
-	/// preferred description, which says whether it is HDR.
-	preferred: Option<bool>,
+	/// preferred description, which says what it is.
+	preferred: Option<Preferred>,
 }
 
 /// User data of a `wp_image_description_info_v1`.
@@ -361,7 +374,7 @@ pub(crate) struct InfoData;
 /// User data of the frog factory global and object.
 #[derive(Clone, Copy)]
 pub(crate) struct FrogFactoryData {
-	hdr: bool,
+	preferred: Preferred,
 }
 
 /// User data of a `frog_color_managed_surface`.
@@ -393,7 +406,7 @@ fn init_description(
 	data_init: &mut DataInit<'_, FerriscopeState>,
 	new: New<WpImageDescriptionV1>,
 	colour: Option<ContentColour>,
-	preferred: Option<bool>,
+	preferred: Option<Preferred>,
 ) {
 	let description = data_init.init(new, ImageDescriptionData { colour, preferred });
 	match colour {
@@ -422,9 +435,9 @@ const BT2020_PRIMARIES: [(i32, i32); 4] = [
 /// Answer `get_information` for the preferred description. The caller ends it
 /// with `done`, a destructor event that cannot be sent before the request
 /// handler returns and the new object is initialised.
-fn send_information(info: &WpImageDescriptionInfoV1, hdr: bool) {
+fn send_information(info: &WpImageDescriptionInfoV1, preferred: Preferred) {
 	use wp_color_manager_v1::{Primaries, TransferFunction};
-	let (named, primaries, transfer, luminances, target) = if hdr {
+	let (named, primaries, transfer, luminances, target) = if preferred.hdr {
 		(
 			Primaries::Bt2020,
 			BT2020_PRIMARIES,
@@ -448,7 +461,21 @@ fn send_information(info: &WpImageDescriptionInfoV1, hdr: bool) {
 	info.tf_named(transfer);
 	info.luminances(luminances.0, luminances.1, luminances.2);
 	info.target_primaries(red.0, red.1, green.0, green.1, blue.0, blue.1, white.0, white.1);
-	info.target_luminance(target.0, target.1);
+	match preferred.target_luminance() {
+		Some(display) => {
+			info.target_luminance(display.min, display.max);
+			info.target_max_cll(display.max);
+			info.target_max_fall(display.max_frame_average);
+		},
+		None => info.target_luminance(target.0, target.1),
+	}
+}
+
+impl Preferred {
+	/// The display luminance to report: only for HDR, when it is known.
+	fn target_luminance(self) -> Option<DisplayLuminance> {
+		self.luminance.filter(|_| self.hdr)
+	}
 }
 
 impl GlobalDispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
@@ -471,7 +498,7 @@ impl GlobalDispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 		manager.supported_tf_named(TransferFunction::Bt1886);
 		manager.supported_tf_named(TransferFunction::Srgb);
 		manager.supported_primaries_named(Primaries::Srgb);
-		if self.hdr {
+		if self.preferred.hdr {
 			manager.supported_feature(Feature::WindowsScrgb);
 			if manager.version() >= 3 {
 				manager.supported_feature(Feature::WindowsBt2100);
@@ -498,7 +525,12 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 		match request {
 			Request::Destroy => {},
 			Request::GetOutput { id, .. } => {
-				data_init.init(id, OutputData { hdr: self.hdr });
+				data_init.init(
+					id,
+					OutputData {
+						preferred: self.preferred,
+					},
+				);
 			},
 			Request::GetSurface { id, surface } => {
 				let object = data_init.init(
@@ -515,7 +547,12 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				}
 			},
 			Request::GetSurfaceFeedback { id, .. } => {
-				data_init.init(id, FeedbackData { hdr: self.hdr });
+				data_init.init(
+					id,
+					FeedbackData {
+						preferred: self.preferred,
+					},
+				);
 			},
 			Request::CreateIccCreator { obj } => {
 				data_init.init(obj, IccData);
@@ -530,7 +567,7 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				);
 			},
 			Request::CreateWindowsScrgb { image_description } => {
-				if self.hdr {
+				if self.preferred.hdr {
 					let colour = ContentColour {
 						kind: ContentKind::ScRgb,
 						metadata: ContentMetadata::default(),
@@ -548,7 +585,7 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				}
 			},
 			Request::CreateWindowsBt2100 { image_description } => {
-				if self.hdr {
+				if self.preferred.hdr {
 					let colour = ContentColour {
 						kind: ContentKind::Pq,
 						metadata: ContentMetadata::default(),
@@ -591,8 +628,8 @@ impl Dispatch2<WpColorManagementOutputV1, FerriscopeState> for OutputData {
 				init_description(
 					data_init,
 					image_description,
-					Some(preferred_colour(self.hdr)),
-					Some(self.hdr),
+					Some(preferred_colour(self.preferred.hdr)),
+					Some(self.preferred),
 				);
 			},
 			_ => {},
@@ -663,8 +700,8 @@ impl Dispatch2<WpColorManagementSurfaceFeedbackV1, FerriscopeState> for Feedback
 				init_description(
 					data_init,
 					image_description,
-					Some(preferred_colour(self.hdr)),
-					Some(self.hdr),
+					Some(preferred_colour(self.preferred.hdr)),
+					Some(self.preferred),
 				);
 			},
 			_ => {},
@@ -829,8 +866,8 @@ impl Dispatch2<WpImageDescriptionV1, FerriscopeState> for ImageDescriptionData {
 			Request::GetInformation { information } => {
 				let info = data_init.init(information, InfoData);
 				match (self.colour, self.preferred) {
-					(Some(_), Some(hdr)) => {
-						send_information(&info, hdr);
+					(Some(_), Some(preferred)) => {
+						send_information(&info, preferred);
 						state.defer(move || info.done());
 					},
 					(Some(_), None) => {
@@ -884,7 +921,7 @@ impl Dispatch2<FrogColorManagementFactoryV1, FerriscopeState> for FrogFactoryDat
 			frog_color_management_factory_v1::Request::Destroy => {},
 			frog_color_management_factory_v1::Request::GetColorManagedSurface { surface, callback } => {
 				let managed = data_init.init(callback, FrogSurfaceData { surface });
-				send_frog_preferred(&managed, self.hdr);
+				send_frog_preferred(&managed, self.preferred);
 			},
 		}
 	}
@@ -892,11 +929,23 @@ impl Dispatch2<FrogColorManagementFactoryV1, FerriscopeState> for FrogFactoryDat
 
 /// `preferred_metadata`: what the compositor would like the surface tone-mapped
 /// to. Chromaticities in 0.00002, luminances in cd/m2 (minimum in 0.0001).
-fn send_frog_preferred(managed: &FrogColorManagedSurface, hdr: bool) {
+fn send_frog_preferred(managed: &FrogColorManagedSurface, preferred: Preferred) {
 	use frog_color_managed_surface::TransferFunction;
 	let cta = |(x, y): (i32, i32)| ((x / 20) as u32, (y / 20) as u32);
-	let [red, green, blue, white] = if hdr { BT2020_PRIMARIES } else { SRGB_PRIMARIES }.map(cta);
-	let (transfer, max, min, full_frame) = if hdr {
+	let [red, green, blue, white] = if preferred.hdr {
+		BT2020_PRIMARIES
+	} else {
+		SRGB_PRIMARIES
+	}
+	.map(cta);
+	let (transfer, max, min, full_frame) = if let Some(display) = preferred.target_luminance() {
+		(
+			TransferFunction::St2084Pq,
+			display.max,
+			display.min,
+			display.max_frame_average,
+		)
+	} else if preferred.hdr {
 		(TransferFunction::St2084Pq, 1000, 50, 400)
 	} else {
 		(TransferFunction::Gamma22, 80, 2000, 80)
