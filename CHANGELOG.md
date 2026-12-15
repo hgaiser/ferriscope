@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Add `CompositorHandles::mode` (`ModeSender`, `DisplayMode`): change the output's size and refresh rate while the compositor runs.
-- Add `CompositorHandles::cursor` (`CursorControl`) and `CompositorHandles::cursor_updates` (`CursorReceiver`, `CursorUpdate`): leave the cursor out of the frames and get its image, visibility and position, for an embedder that draws it itself.
+- Add `CompositorHandles::cursor` (`CursorControl`) and `CompositorHandles::cursor_updates` (`CursorReceiver`, `CursorUpdate`): leave the cursor out of the frames and get its image, visibility and position, for an embedder that draws it itself. `CursorUpdate::Clip` gives the rectangle an app confines or locks the pointer to, and a position goes again when an app holds the pointer against motion input.
 - Add `CompositorHandles::pacing` (`PacingSender`, `FramePacing`): set the interval of the frame callbacks (within 5% of the refresh rate) and move their phase, to time the clients' frames to a remote display.
 - Add `CompositorHandles::clipboard` (`ClipboardSender`) and `CompositorHandles::copies` (`ClipboardReceiver`): put text or a PNG on the session's clipboard, and get what the session's apps copy.
 

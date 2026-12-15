@@ -824,8 +824,17 @@ impl FerriscopeState {
 				.handle()
 				.insert_source(input, |event, _, state: &mut Self| match event {
 					calloop::channel::Event::Msg(event) => {
+						let motion = matches!(
+							event,
+							InputEvent::PointerMotion { .. } | InputEvent::PointerMotionDelta { .. }
+						);
+						let before = state.cursor.location;
 						state.apply_input(event);
-						state.report_cursor();
+						if motion {
+							state.report_cursor_after_motion((before.x.round() as i32, before.y.round() as i32));
+						} else {
+							state.report_cursor();
+						}
 					},
 					calloop::channel::Event::Closed => {},
 				})

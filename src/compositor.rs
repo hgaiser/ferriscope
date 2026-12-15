@@ -239,7 +239,13 @@ pub enum CursorUpdate {
 	Default,
 	/// This image is shown.
 	Image(CursorImageData),
-	/// The pointer (the image's hotspot) is at `x`, `y` in output pixels.
+	/// The pointer is confined to this inclusive rectangle in output pixels (left, top, right,
+	/// bottom; one pixel when it is locked), or `None` when it is free or may reach the whole
+	/// output.
+	Clip(Option<(i32, i32, i32, i32)>),
+	/// The pointer (the image's hotspot) is at `x`, `y` in output pixels. It is reported again,
+	/// unchanged, when an app holds the pointer against motion input (a lock, or a confinement
+	/// that clamped it).
 	Position {
 		/// Column in output pixels.
 		x: i32,

@@ -18,6 +18,7 @@ const MAX_EDGE: i32 = 1024;
 pub(crate) struct Reported {
 	shape: Option<Shape>,
 	position: Option<(i32, i32, bool)>,
+	clip: Option<Option<(i32, i32, i32, i32)>>,
 }
 
 /// The cursor's look.
@@ -67,6 +68,11 @@ impl FerriscopeState {
 			let _ = updates.send(update);
 			self.cursor_reported.shape = Some(shape);
 		}
+		let clip = self.cursor_clip();
+		if self.cursor_reported.clip != Some(clip) {
+			let _ = updates.send(CursorUpdate::Clip(clip));
+			self.cursor_reported.clip = Some(clip);
+		}
 		let location = self.cursor.location;
 		let position = (location.x.round() as i32, location.y.round() as i32, visible);
 		if self.cursor_reported.position != Some(position) {
@@ -77,6 +83,36 @@ impl FerriscopeState {
 			});
 			self.cursor_reported.position = Some(position);
 		}
+	}
+
+	/// After pointer motion input: an app that holds the pointer (it did not move under a lock or
+	/// a confinement) gets its position reported again.
+	pub(crate) fn report_cursor_after_motion(&mut self, before: (i32, i32)) {
+		let location = self.cursor.location;
+		if self.capture.is_active() && (location.x.round() as i32, location.y.round() as i32) == before {
+			self.cursor_reported.position = None;
+		}
+		self.report_cursor();
+	}
+
+	/// Where the pointer may go, when an app confines or locks it to less than the output.
+	fn cursor_clip(&self) -> Option<(i32, i32, i32, i32)> {
+		let at = |point: smithay::utils::Point<f64, smithay::utils::Logical>| {
+			(point.x.round() as i32, point.y.round() as i32)
+		};
+		let (left, top, right, bottom) = if self.capture.is_locked() {
+			let (x, y) = at(self.cursor.location);
+			(x, y, x, y)
+		} else if self.capture.is_confined() {
+			let (left, top) = at(self.clamp_to_capture((-1e9, -1e9).into()));
+			let (right, bottom) = at(self.clamp_to_capture((1e9, 1e9).into()));
+			(left, top, right, bottom)
+		} else {
+			return None;
+		};
+		let output = self.output_rect().size;
+		let whole = left <= 0 && top <= 0 && right >= output.w - 1 && bottom >= output.h - 1;
+		(!whole && left <= right && top <= bottom).then_some((left, top, right, bottom))
 	}
 
 	/// The cursor's look now.

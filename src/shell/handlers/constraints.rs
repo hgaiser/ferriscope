@@ -95,6 +95,7 @@ impl PointerConstraintsHandler for FerriscopeState {
 			);
 			pointer.frame(self);
 		}
+		self.report_cursor();
 	}
 
 	fn remove_constraint(
@@ -126,6 +127,7 @@ impl PointerConstraintsHandler for FerriscopeState {
 		{
 			self.cursor.location = self.scene_to_output(origin + hint);
 		}
+		self.report_cursor();
 	}
 
 	fn cursor_position_hint(
