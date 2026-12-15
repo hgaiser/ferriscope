@@ -64,8 +64,8 @@ impl FerriscopeState {
 	/// The output's own size at the output origin — the true output size, not
 	/// the bounding box of mapped windows.
 	///
-	/// The mode is created from `config.width`/`config.height` and never
-	/// changed, so those are exact. Used for classification and as the target of
+	/// `config.width`/`config.height` follow the output's current mode (see
+	/// [`Self::set_display_mode`]), so those are exact. Used for classification and as the target of
 	/// the output-fill transform.
 	pub(in crate::shell) fn output_rect(&self) -> Rectangle<i32, Logical> {
 		Rectangle::from_size(Size::from((self.config.width as i32, self.config.height as i32)))

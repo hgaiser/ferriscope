@@ -172,6 +172,18 @@ impl Scheduler {
 		self.interval
 	}
 
+	/// Change the session rate at `now`. The tokens earned so far are kept;
+	/// the change cadence, counted in intervals, starts over.
+	pub(in crate::shell) fn set_rate(&mut self, rate: f64, now: Instant) {
+		let rate = if rate.is_finite() { rate.max(1.0) } else { 60.0 };
+		self.tokens = self.tokens_at(now);
+		self.last_refill = now;
+		self.interval = Duration::from_secs_f64(1.0 / rate);
+		self.cadence = None;
+		self.last_change_at = None;
+		self.next_callback = self.next_callback.min(now + self.interval);
+	}
+
 	/// Record one surface commit.
 	pub(in crate::shell) fn commit(&mut self, now: Instant) {
 		self.commit_epoch = self.commit_epoch.wrapping_add(1);

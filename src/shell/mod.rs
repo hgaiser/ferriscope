@@ -86,6 +86,7 @@ mod hdr;
 mod ime;
 mod input;
 mod layer;
+mod mode;
 mod pen;
 mod presentation;
 mod render;
@@ -290,6 +291,8 @@ pub struct FerriscopeState {
 	releases: Option<calloop::channel::Channel<Release>>,
 	/// Input from the consumer; taken when the sources are inserted.
 	input: Option<calloop::channel::Channel<InputEvent>>,
+	/// Mode changes from the consumer; taken when the sources are inserted.
+	mode: Option<calloop::channel::Channel<crate::compositor::DisplayMode>>,
 	/// One-shot readiness handshake; taken when it fires.
 	ready: Option<std::sync::mpsc::SyncSender<Ready>>,
 	/// Wayland display name, mirrored into [`Ready`].
@@ -339,6 +342,8 @@ pub(crate) struct Endpoints {
 	pub releases: calloop::channel::Channel<Release>,
 	/// Input events from the consumer.
 	pub input: calloop::channel::Channel<InputEvent>,
+	/// Mode changes from the consumer.
+	pub mode: calloop::channel::Channel<crate::compositor::DisplayMode>,
 	/// One-shot ready signal.
 	pub ready: std::sync::mpsc::SyncSender<Ready>,
 	/// Hand-off point for the event loop's stop signal.
@@ -400,6 +405,7 @@ impl FerriscopeState {
 			sink,
 			releases,
 			input,
+			mode: mode_changes,
 			ready,
 			signal: _,
 			stop,
@@ -650,6 +656,7 @@ impl FerriscopeState {
 			control,
 			releases: Some(releases),
 			input: Some(input),
+			mode: Some(mode_changes),
 			ready: Some(ready),
 			wayland_display,
 			hdr: config_hdr,
@@ -779,6 +786,16 @@ impl FerriscopeState {
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Input(format!("insert input channel: {e:?}")))?;
+		}
+
+		if let Some(mode) = self.mode.take() {
+			event_loop
+				.handle()
+				.insert_source(mode, |event, _, state: &mut Self| match event {
+					calloop::channel::Event::Msg(mode) => state.set_display_mode(mode),
+					calloop::channel::Event::Closed => {},
+				})
+				.map_err(|e| Error::Wayland(format!("insert mode channel: {e:?}")))?;
 		}
 
 		Ok(())

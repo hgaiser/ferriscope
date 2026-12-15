@@ -192,7 +192,7 @@ pub use colour_meta::{
 	Chromaticity, ColourMetadata, ColourPrimaries, ColourRange, ContentLightLevel, MasteringDisplay,
 	MatrixCoefficients, TransferFunction,
 };
-pub use compositor::{Compositor, CompositorHandles, InputSender, Ready, StopHandle, run};
+pub use compositor::{Compositor, CompositorHandles, DisplayMode, InputSender, ModeSender, Ready, StopHandle, run};
 #[cfg(feature = "test-support")]
 pub use config::RecorderOutput;
 pub use config::{ChannelOutput, CompositorConfig, FrameOutput, SeatConfig};

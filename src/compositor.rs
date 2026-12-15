@@ -105,6 +105,8 @@ pub struct CompositorHandles {
 	pub frames: FrameReceiver,
 	/// Inject keyboard/pointer events into the compositor's seat.
 	pub input: InputSender,
+	/// Change the output's size and refresh rate.
+	pub mode: ModeSender,
 	/// One-shot readiness handshake; fires after the socket is live.
 	pub ready: Receiver<Ready>,
 }
@@ -124,6 +126,39 @@ impl InputSender {
 		self.0
 			.send(event)
 			.map_err(|_| Error::Input("input channel closed".into()))
+	}
+}
+
+/// The output's size and refresh rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DisplayMode {
+	/// Width in pixels.
+	pub width: u32,
+	/// Height in pixels.
+	pub height: u32,
+	/// Refresh rate in Hz; fractional rates such as 59.94 are allowed.
+	pub rate: f64,
+}
+
+/// Clonable handle that changes the output's mode while the compositor runs.
+///
+/// A new size reaches the clients as a new `wl_output` mode; fullscreen windows
+/// are configured to it, and frames from then on have the new size. A frame the
+/// consumer still holds keeps the old size. A new rate changes the frame and
+/// frame-callback cadence.
+#[derive(Clone)]
+pub struct ModeSender(calloop::channel::Sender<DisplayMode>);
+
+impl ModeSender {
+	/// Ask for a new mode. The compositor applies it between frames; a mode it
+	/// cannot use (a zero or odd size, a size above 16384, a rate outside 1 to
+	/// 1000 Hz) is ignored with a warning.
+	///
+	/// Fails once the compositor has shut down.
+	pub fn set(&self, mode: DisplayMode) -> Result<()> {
+		self.0
+			.send(mode)
+			.map_err(|_| Error::Wayland("mode channel closed".into()))
 	}
 }
 
@@ -170,6 +205,7 @@ impl Compositor {
 		let (frames_tx, frames_rx) = delivery::channel();
 		let (releases_tx, releases_rx) = ReleaseSender::channel();
 		let (input_tx, input_rx) = calloop::channel::channel::<InputEvent>();
+		let (mode_tx, mode_rx) = calloop::channel::channel::<DisplayMode>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
 		let stop = Arc::new(AtomicBool::new(false));
@@ -188,6 +224,7 @@ impl Compositor {
 					sink,
 					releases: releases_rx,
 					input: input_rx,
+					mode: mode_rx,
 					ready: ready_tx,
 					signal: signal_tx,
 					stop: thread_stop,
@@ -224,6 +261,7 @@ impl Compositor {
 			CompositorHandles {
 				frames: frames_rx,
 				input: InputSender(input_tx),
+				mode: ModeSender(mode_tx),
 				ready: ready_rx,
 			},
 		))
