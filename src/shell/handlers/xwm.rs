@@ -170,6 +170,45 @@ impl XwmHandler for FerriscopeState {
 		self.xwm.as_mut().expect("xwm callback without a window manager")
 	}
 
+	fn allow_selection_access(
+		&mut self,
+		_xwm: smithay::xwayland::xwm::XwmId,
+		selection: smithay::wayland::selection::SelectionTarget,
+	) -> bool {
+		selection == smithay::wayland::selection::SelectionTarget::Clipboard
+	}
+
+	fn send_selection(
+		&mut self,
+		_xwm: smithay::xwayland::xwm::XwmId,
+		selection: smithay::wayland::selection::SelectionTarget,
+		mime_type: String,
+		fd: std::os::fd::OwnedFd,
+	) {
+		if selection != smithay::wayland::selection::SelectionTarget::Clipboard {
+			return;
+		}
+		// An X client pastes: the embedder's data, or what a Wayland client copied.
+		if self.host_clipboard.is_some() {
+			self.send_host_clipboard(fd);
+		} else if let Err(e) =
+			smithay::wayland::selection::data_device::request_data_device_client_selection(&self.seat, mime_type, fd)
+		{
+			tracing::debug!("wayland clipboard to x11: {e:?}");
+		}
+	}
+
+	fn new_selection(
+		&mut self,
+		_xwm: smithay::xwayland::xwm::XwmId,
+		selection: smithay::wayland::selection::SelectionTarget,
+		mime_types: Vec<String>,
+	) {
+		if selection == smithay::wayland::selection::SelectionTarget::Clipboard {
+			self.x11_copied(mime_types);
+		}
+	}
+
 	fn new_window(&mut self, _xwm: smithay::xwayland::xwm::XwmId, window: X11Surface) {
 		tracing::debug!(window = window.window_id(), geometry = ?window.geometry(), "x11 new window");
 	}

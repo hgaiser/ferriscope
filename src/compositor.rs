@@ -107,6 +107,10 @@ pub struct CompositorHandles {
 	pub input: InputSender,
 	/// Change the output's size and refresh rate.
 	pub mode: ModeSender,
+	/// Put data on the session's clipboard.
+	pub clipboard: ClipboardSender,
+	/// What the session's apps copy: text or a PNG.
+	pub copies: ClipboardReceiver,
 	/// One-shot readiness handshake; fires after the socket is live.
 	pub ready: Receiver<Ready>,
 }
@@ -162,6 +166,47 @@ impl ModeSender {
 	}
 }
 
+/// Clipboard contents in one MIME type: `text/plain;charset=utf-8` (UTF-8 text) or `image/png`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardData {
+	/// What `data` is.
+	pub mime_type: String,
+	/// The contents.
+	pub data: Vec<u8>,
+}
+
+/// Puts data on the session's clipboard, for Wayland and X clients alike.
+#[derive(Clone)]
+pub struct ClipboardSender(calloop::channel::Sender<ClipboardData>);
+
+impl ClipboardSender {
+	/// Replace the clipboard's contents. An app's later copy replaces them again.
+	///
+	/// Fails once the compositor has shut down.
+	pub fn set(&self, data: ClipboardData) -> Result<()> {
+		self.0
+			.send(data)
+			.map_err(|_| Error::Wayland("clipboard channel closed".into()))
+	}
+}
+
+/// What the session's apps copy, Wayland and X clients alike: text as
+/// `text/plain;charset=utf-8`, else a PNG as `image/png`. Other contents are not reported.
+/// Data the embedder put there with [`ClipboardSender`] is not reported back.
+pub struct ClipboardReceiver(mpsc::Receiver<ClipboardData>);
+
+impl ClipboardReceiver {
+	/// Wait for the next copy. `None` once the compositor has shut down.
+	pub fn recv(&self) -> Option<ClipboardData> {
+		self.0.recv().ok()
+	}
+
+	/// The next copy, if there is one.
+	pub fn try_recv(&self) -> Option<ClipboardData> {
+		self.0.try_recv().ok()
+	}
+}
+
 /// Clonable handle that stops a [`Compositor`] from any thread.
 ///
 /// Obtained from [`Compositor::stop_handle`]. It lets one thread block in
@@ -206,6 +251,8 @@ impl Compositor {
 		let (releases_tx, releases_rx) = ReleaseSender::channel();
 		let (input_tx, input_rx) = calloop::channel::channel::<InputEvent>();
 		let (mode_tx, mode_rx) = calloop::channel::channel::<DisplayMode>();
+		let (clipboard_tx, clipboard_rx) = calloop::channel::channel::<ClipboardData>();
+		let (copies_tx, copies_rx) = mpsc::channel::<ClipboardData>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
 		let stop = Arc::new(AtomicBool::new(false));
@@ -225,6 +272,8 @@ impl Compositor {
 					releases: releases_rx,
 					input: input_rx,
 					mode: mode_rx,
+					clipboard: clipboard_rx,
+					copies: copies_tx,
 					ready: ready_tx,
 					signal: signal_tx,
 					stop: thread_stop,
@@ -262,6 +311,8 @@ impl Compositor {
 				frames: frames_rx,
 				input: InputSender(input_tx),
 				mode: ModeSender(mode_tx),
+				clipboard: ClipboardSender(clipboard_tx),
+				copies: ClipboardReceiver(copies_rx),
 				ready: ready_rx,
 			},
 		))

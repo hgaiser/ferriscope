@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `CompositorHandles::mode` (`ModeSender`, `DisplayMode`): change the output's size and refresh rate while the compositor runs.
+- Add `CompositorHandles::clipboard` (`ClipboardSender`) and `CompositorHandles::copies` (`ClipboardReceiver`): put text or a PNG on the session's clipboard, and get what the session's apps copy.
+
+### Fixed
+
+- Share the clipboard between X11 and Wayland apps: a copy in one can be pasted in the other.
+
 ## [v0.5.1] - 2026-12-07
 
 ### Fixed

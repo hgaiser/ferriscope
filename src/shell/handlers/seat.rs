@@ -204,7 +204,42 @@ impl TabletSeatHandler for FerriscopeState {
 }
 
 impl SelectionHandler for FerriscopeState {
-	type SelectionUserData = ();
+	type SelectionUserData = crate::shell::clipboard::ClipboardOwner;
+
+	fn new_selection(
+		&mut self,
+		ty: smithay::wayland::selection::SelectionTarget,
+		source: Option<smithay::wayland::selection::SelectionSource>,
+		_seat: smithay::input::Seat<Self>,
+	) {
+		if ty == smithay::wayland::selection::SelectionTarget::Clipboard
+			&& let Some(source) = source
+		{
+			self.wayland_copied(source.mime_types());
+		}
+	}
+
+	fn send_selection(
+		&mut self,
+		ty: smithay::wayland::selection::SelectionTarget,
+		mime_type: String,
+		fd: std::os::fd::OwnedFd,
+		_seat: smithay::input::Seat<Self>,
+		owner: &Self::SelectionUserData,
+	) {
+		use crate::shell::clipboard::ClipboardOwner;
+		match owner {
+			ClipboardOwner::Host => self.send_host_clipboard(fd),
+			// A Wayland client pastes what an X client copied.
+			ClipboardOwner::X11 => {
+				if let Some(xwm) = self.xwm.as_mut()
+					&& let Err(e) = xwm.send_selection(ty, mime_type, fd)
+				{
+					tracing::debug!("x11 clipboard to wayland: {e:?}");
+				}
+			},
+		}
+	}
 }
 
 impl DataDeviceHandler for FerriscopeState {

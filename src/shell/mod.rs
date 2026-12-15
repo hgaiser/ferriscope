@@ -77,6 +77,7 @@ use crate::{
 	swapchain::{FactoryRegistry, SwapchainGlobals},
 };
 
+mod clipboard;
 mod content;
 mod fifo;
 mod focus_pass;
@@ -293,6 +294,12 @@ pub struct FerriscopeState {
 	input: Option<calloop::channel::Channel<InputEvent>>,
 	/// Mode changes from the consumer; taken when the sources are inserted.
 	mode: Option<calloop::channel::Channel<crate::compositor::DisplayMode>>,
+	/// Clipboard data from the consumer; taken when the sources are inserted.
+	clipboard: Option<calloop::channel::Channel<crate::compositor::ClipboardData>>,
+	/// The consumer's data while it is on the clipboard.
+	host_clipboard: Option<crate::compositor::ClipboardData>,
+	/// Where the apps' copies go.
+	copies: Option<std::sync::mpsc::Sender<crate::compositor::ClipboardData>>,
 	/// One-shot readiness handshake; taken when it fires.
 	ready: Option<std::sync::mpsc::SyncSender<Ready>>,
 	/// Wayland display name, mirrored into [`Ready`].
@@ -344,6 +351,10 @@ pub(crate) struct Endpoints {
 	pub input: calloop::channel::Channel<InputEvent>,
 	/// Mode changes from the consumer.
 	pub mode: calloop::channel::Channel<crate::compositor::DisplayMode>,
+	/// Clipboard data from the consumer.
+	pub clipboard: calloop::channel::Channel<crate::compositor::ClipboardData>,
+	/// Where the apps' copies go.
+	pub copies: std::sync::mpsc::Sender<crate::compositor::ClipboardData>,
 	/// One-shot ready signal.
 	pub ready: std::sync::mpsc::SyncSender<Ready>,
 	/// Hand-off point for the event loop's stop signal.
@@ -406,6 +417,8 @@ impl FerriscopeState {
 			releases,
 			input,
 			mode: mode_changes,
+			clipboard,
+			copies,
 			ready,
 			signal: _,
 			stop,
@@ -657,6 +670,9 @@ impl FerriscopeState {
 			releases: Some(releases),
 			input: Some(input),
 			mode: Some(mode_changes),
+			clipboard: Some(clipboard),
+			host_clipboard: None,
+			copies: Some(copies),
 			ready: Some(ready),
 			wayland_display,
 			hdr: config_hdr,
@@ -796,6 +812,16 @@ impl FerriscopeState {
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Wayland(format!("insert mode channel: {e:?}")))?;
+		}
+
+		if let Some(clipboard) = self.clipboard.take() {
+			event_loop
+				.handle()
+				.insert_source(clipboard, |event, _, state: &mut Self| match event {
+					calloop::channel::Event::Msg(data) => state.set_host_clipboard(data),
+					calloop::channel::Event::Closed => {},
+				})
+				.map_err(|e| Error::Wayland(format!("insert clipboard channel: {e:?}")))?;
 		}
 
 		Ok(())
