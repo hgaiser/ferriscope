@@ -88,12 +88,17 @@ const OVER_RATE: f64 = 0.995;
 /// not wake the loop a hair too early and re-arm for a nanosecond.
 const TOKEN_EPSILON: f64 = 1e-6;
 
+/// How far an embedder's pacing interval may be from the session rate's, as a fraction.
+pub(in crate::shell) const MAX_PACING_DEVIATION: f64 = 0.05;
+
 /// The scheduler's pure state: when the next frame may be delivered and when the
 /// next frame callbacks are due.
 #[derive(Debug)]
 pub(in crate::shell) struct Scheduler {
-	/// The session interval (`1 / rate`).
+	/// The session interval (`1 / rate`), or the embedder's pacing interval near it.
 	interval: Duration,
+	/// The interval of the session rate alone.
+	rate_interval: Duration,
 	/// Monotonic count of surface commits observed; folded into the scene
 	/// signature so any client commit is a change.
 	commit_epoch: u64,
@@ -150,6 +155,7 @@ impl Scheduler {
 		let interval = Duration::from_secs_f64(1.0 / rate);
 		Self {
 			interval,
+			rate_interval: interval,
 			commit_epoch: 0,
 			last_scene: None,
 			last_frame_at: now,
@@ -179,9 +185,34 @@ impl Scheduler {
 		self.tokens = self.tokens_at(now);
 		self.last_refill = now;
 		self.interval = Duration::from_secs_f64(1.0 / rate);
+		self.rate_interval = self.interval;
 		self.cadence = None;
 		self.last_change_at = None;
 		self.next_callback = self.next_callback.min(now + self.interval);
+	}
+
+	/// The embedder's pacing at `now`: frame callbacks (which pace the clients) run every
+	/// `interval` (`None`: the session rate's), and the next ones move by `shift_ns` (later when
+	/// positive). The interval may differ from the session rate's by at most
+	/// [`MAX_PACING_DEVIATION`], and a shift is at most half an interval; larger values are
+	/// clamped.
+	pub(in crate::shell) fn pace(&mut self, interval: Option<Duration>, shift_ns: i64, now: Instant) {
+		let base = self.rate_interval.as_secs_f64();
+		let wanted = interval.map_or(base, |interval| interval.as_secs_f64());
+		let interval = Duration::from_secs_f64(
+			wanted.clamp(base * (1.0 - MAX_PACING_DEVIATION), base * (1.0 + MAX_PACING_DEVIATION)),
+		);
+		self.tokens = self.tokens_at(now);
+		self.last_refill = now;
+		self.interval = interval;
+		let limit = (interval.as_nanos() / 2) as i64;
+		let shift = shift_ns.clamp(-limit, limit);
+		let magnitude = Duration::from_nanos(shift.unsigned_abs());
+		self.next_callback = if shift >= 0 {
+			self.next_callback + magnitude
+		} else {
+			self.next_callback.checked_sub(magnitude).unwrap_or(now).max(now)
+		};
 	}
 
 	/// Record one surface commit.
@@ -622,6 +653,30 @@ mod tests {
 	fn scheduler() -> (Scheduler, Instant) {
 		let t0 = Instant::now();
 		(Scheduler::new(RATE, t0), t0)
+	}
+
+	#[test]
+	fn pacing_moves_and_retimes_the_frame_callbacks() {
+		let (mut s, t0) = scheduler();
+		// Two milliseconds later, then every 10.1 ms.
+		s.pace(Some(Duration::from_micros(10_100)), 2_000_000, t0);
+		assert!(!s.callbacks_due(t0 + ms(11)));
+		assert!(s.callbacks_due(t0 + ms(12)));
+		s.callbacks_sent(t0 + ms(12));
+		assert!(!s.callbacks_due(t0 + Duration::from_micros(22_099)));
+		assert!(s.callbacks_due(t0 + Duration::from_micros(22_100)));
+		// A shift is held to half an interval, and never goes before now.
+		s.pace(None, -100_000_000, t0 + ms(13));
+		assert!(!s.callbacks_due(t0 + ms(17)));
+		assert!(s.callbacks_due(t0 + Duration::from_micros(17_100)));
+		s.pace(None, -4_000_000, t0 + ms(16));
+		assert!(s.callbacks_due(t0 + ms(16)));
+		// A far interval is held to 5%.
+		s.pace(Some(ms(20)), 0, t0 + ms(13));
+		assert_eq!(s.interval(), Duration::from_micros(10_500));
+		// A new rate drops the pacing interval.
+		s.set_rate(RATE, t0 + ms(14));
+		assert_eq!(s.interval(), INTERVAL);
 	}
 
 	#[test]

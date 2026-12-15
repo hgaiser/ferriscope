@@ -305,6 +305,8 @@ pub struct FerriscopeState {
 	cursor_control: Option<calloop::channel::Channel<bool>>,
 	/// Where the cursor's changes go while it is apart from the frames.
 	cursor_updates: Option<std::sync::mpsc::Sender<crate::compositor::CursorUpdate>>,
+	/// The embedder's frame pacing; taken when the sources are inserted.
+	pacing: Option<calloop::channel::Channel<crate::compositor::FramePacing>>,
 	/// Whether the cursor is apart from the frames.
 	cursor_separate: bool,
 	/// What was last reported about the cursor.
@@ -368,6 +370,8 @@ pub(crate) struct Endpoints {
 	pub cursor: calloop::channel::Channel<bool>,
 	/// Where the cursor's changes go.
 	pub cursor_updates: std::sync::mpsc::Sender<crate::compositor::CursorUpdate>,
+	/// The embedder's frame pacing.
+	pub pacing: calloop::channel::Channel<crate::compositor::FramePacing>,
 	/// One-shot ready signal.
 	pub ready: std::sync::mpsc::SyncSender<Ready>,
 	/// Hand-off point for the event loop's stop signal.
@@ -434,6 +438,7 @@ impl FerriscopeState {
 			copies,
 			cursor: cursor_control,
 			cursor_updates,
+			pacing,
 			ready,
 			signal: _,
 			stop,
@@ -690,6 +695,7 @@ impl FerriscopeState {
 			copies: Some(copies),
 			cursor_control: Some(cursor_control),
 			cursor_updates: Some(cursor_updates),
+			pacing: Some(pacing),
 			cursor_separate: false,
 			cursor_reported: cursor_export::Reported::default(),
 			ready: Some(ready),
@@ -844,6 +850,19 @@ impl FerriscopeState {
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Wayland(format!("insert clipboard channel: {e:?}")))?;
+		}
+
+		if let Some(pacing) = self.pacing.take() {
+			event_loop
+				.handle()
+				.insert_source(pacing, |event, _, state: &mut Self| match event {
+					calloop::channel::Event::Msg(pacing) => {
+						let now = std::time::Instant::now();
+						state.scheduler.pace(pacing.interval, pacing.shift_ns, now);
+					},
+					calloop::channel::Event::Closed => {},
+				})
+				.map_err(|e| Error::Wayland(format!("insert pacing channel: {e:?}")))?;
 		}
 
 		if let Some(cursor) = self.cursor_control.take() {

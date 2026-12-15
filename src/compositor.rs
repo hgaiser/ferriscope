@@ -23,6 +23,7 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 	mpsc::{self, Receiver},
 };
+use std::time::Duration;
 
 use smithay::reexports::calloop::{self, LoopSignal};
 
@@ -115,6 +116,8 @@ pub struct CompositorHandles {
 	pub cursor: CursorControl,
 	/// The cursor, while it is apart from the frames.
 	pub cursor_updates: CursorReceiver,
+	/// Move the clients' frame clock, to time frames for a remote display.
+	pub pacing: PacingSender,
 	/// One-shot readiness handshake; fires after the socket is live.
 	pub ready: Receiver<Ready>,
 }
@@ -279,6 +282,33 @@ impl CursorReceiver {
 	}
 }
 
+/// The clients' frame clock, as an embedder wants it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FramePacing {
+	/// The time between frame callbacks; `None` for the output's refresh rate. It may differ
+	/// from the refresh rate's by at most 5%.
+	pub interval: Option<Duration>,
+	/// Move the next frame callbacks by this many nanoseconds (later when positive), at most
+	/// half an interval.
+	pub shift_ns: i64,
+}
+
+/// Times the clients' frames, for example to the refresh of the display that shows them.
+///
+/// Frame callbacks tell the clients when to draw. Each [`FramePacing`] sets their interval and
+/// moves their phase; a change of the output's refresh rate goes back to that rate.
+#[derive(Clone)]
+pub struct PacingSender(calloop::channel::Sender<FramePacing>);
+
+impl PacingSender {
+	/// Apply `pacing`. Fails once the compositor has shut down.
+	pub fn set(&self, pacing: FramePacing) -> Result<()> {
+		self.0
+			.send(pacing)
+			.map_err(|_| Error::Wayland("pacing channel closed".into()))
+	}
+}
+
 /// Clonable handle that stops a [`Compositor`] from any thread.
 ///
 /// Obtained from [`Compositor::stop_handle`]. It lets one thread block in
@@ -327,6 +357,7 @@ impl Compositor {
 		let (copies_tx, copies_rx) = mpsc::channel::<ClipboardData>();
 		let (cursor_tx, cursor_rx) = calloop::channel::channel::<bool>();
 		let (cursor_updates_tx, cursor_updates_rx) = mpsc::channel::<CursorUpdate>();
+		let (pacing_tx, pacing_rx) = calloop::channel::channel::<FramePacing>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
 		let stop = Arc::new(AtomicBool::new(false));
@@ -350,6 +381,7 @@ impl Compositor {
 					copies: copies_tx,
 					cursor: cursor_rx,
 					cursor_updates: cursor_updates_tx,
+					pacing: pacing_rx,
 					ready: ready_tx,
 					signal: signal_tx,
 					stop: thread_stop,
@@ -391,6 +423,7 @@ impl Compositor {
 				copies: ClipboardReceiver(copies_rx),
 				cursor: CursorControl(cursor_tx),
 				cursor_updates: CursorReceiver(cursor_updates_rx),
+				pacing: PacingSender(pacing_tx),
 				ready: ready_rx,
 			},
 		))

@@ -194,7 +194,8 @@ pub use colour_meta::{
 };
 pub use compositor::{
 	ClipboardData, ClipboardReceiver, ClipboardSender, Compositor, CompositorHandles, CursorControl, CursorImageData,
-	CursorReceiver, CursorUpdate, DisplayMode, InputSender, ModeSender, Ready, StopHandle, run,
+	CursorReceiver, CursorUpdate, DisplayMode, FramePacing, InputSender, ModeSender, PacingSender, Ready, StopHandle,
+	run,
 };
 #[cfg(feature = "test-support")]
 pub use config::RecorderOutput;
