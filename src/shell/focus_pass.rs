@@ -758,22 +758,51 @@ impl FerriscopeState {
 	/// Rebuild the seat keymap from the configured base and Steam's layout
 	/// (`wlserver_update_keymap`, `wlserver.cpp:2108`). A keymap that fails to
 	/// compile leaves the current one in place, as gamescope does.
-	/// The seat keyboard's configuration: the configured rule names with Steam's
-	/// `GAMESCOPE_KEYBOARD_LAYOUT` applied.
+	/// The seat keyboard's configuration: the configured rule names with the
+	/// embedder's layout, then Steam's `GAMESCOPE_KEYBOARD_LAYOUT`, applied.
 	pub(in crate::shell) fn keyboard_config(&self) -> crate::keyboard::KeyboardConfig {
-		self.config.seat.keyboard.with_steam_layout(&self.steam_keyboard_layout)
+		self.config
+			.seat
+			.keyboard
+			.with_steam_layout(&self.client_keyboard_layout)
+			.with_steam_layout(&self.steam_keyboard_layout)
 	}
 
-	fn apply_keyboard_layout(&mut self) {
+	/// Use the embedder's keyboard layout ([`InputEvent::KeyboardLayout`]). A
+	/// layout that does not compile is forgotten, so a later Steam change does
+	/// not try it again.
+	///
+	/// [`InputEvent::KeyboardLayout`]: crate::InputEvent::KeyboardLayout
+	pub(in crate::shell) fn set_client_keyboard_layout(&mut self, layout: &str, variant: &str) {
+		let wanted = match (layout, variant) {
+			("", _) => String::new(),
+			(layout, "") => layout.to_string(),
+			(layout, variant) => format!("{layout}:{variant}"),
+		};
+		if wanted == self.client_keyboard_layout {
+			return;
+		}
+		let previous = std::mem::replace(&mut self.client_keyboard_layout, wanted);
+		if self.apply_keyboard_layout() {
+			tracing::info!(layout, variant, "keyboard layout from the embedder");
+		} else {
+			self.client_keyboard_layout = previous;
+		}
+	}
+
+	/// Returns whether the keymap compiled (or there is no keyboard).
+	fn apply_keyboard_layout(&mut self) -> bool {
 		// The IME looks keys up on the seat keymap, so recompile it on next use.
 		self.ime.invalidate_default_keymap();
 		let Some(keyboard) = self.seat.get_keyboard() else {
-			return;
+			return true;
 		};
 		let config = self.keyboard_config();
 		if let Err(e) = keyboard.set_xkb_config(self, config.xkb_config()) {
 			tracing::error!(layout = %config.layout, variant = %config.variant, "keymap failed to compile ({e:?}); keeping the current layout");
+			return false;
 		}
+		true
 	}
 
 	/// Drop windows whose client went away without an unmap callback (a native

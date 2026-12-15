@@ -216,6 +216,9 @@ pub struct FerriscopeState {
 	fps_limit: u32,
 	/// Steam's `GAMESCOPE_KEYBOARD_LAYOUT` (`layout[:variant]`), empty when unset.
 	steam_keyboard_layout: String,
+	/// The embedder's keyboard layout (`layout[:variant]`), empty when unset
+	/// ([`InputEvent::KeyboardLayout`]).
+	client_keyboard_layout: String,
 	/// gamescope's focus dirty serial (`MakeFocusDirty`/`IsDirty`): the focus
 	/// pass re-runs only while it is dirty.
 	focus_dirty: FocusDirty,
@@ -648,6 +651,7 @@ impl FerriscopeState {
 			focus_control: FocusControl::default(),
 			fps_limit: 0,
 			steam_keyboard_layout: String::new(),
+			client_keyboard_layout: String::new(),
 			focus_dirty: FocusDirty::new(),
 			overlays: Vec::new(),
 			steam: None,

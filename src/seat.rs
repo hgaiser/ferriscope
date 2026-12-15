@@ -46,6 +46,17 @@ pub enum InputEvent {
 	/// after it. At most 64 KiB wait to be typed at once; the excess is
 	/// ignored.
 	Text(String),
+	/// The keyboard layout that the embedder's user types with, as XKB names:
+	/// it replaces the configured layout and variant (Steam's
+	/// `GAMESCOPE_KEYBOARD_LAYOUT` still goes over it). An empty `layout` goes
+	/// back to the configured one. A layout that does not compile is ignored,
+	/// and the current keymap stays.
+	KeyboardLayout {
+		/// XKB layout, such as `de`.
+		layout: String,
+		/// XKB variant of the layout, such as `nodeadkeys`; empty for the default.
+		variant: String,
+	},
 	/// Absolute pointer motion, in output logical coordinates.
 	PointerMotion {
 		/// X coordinate.
