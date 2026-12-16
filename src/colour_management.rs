@@ -11,16 +11,21 @@
 //!
 //! The compositor reports one preferred description for every surface and
 //! output: HDR10 when HDR is enabled, sRGB otherwise; an HDR one targets the
-//! embedder's display luminance when it gave one. HDR features and
+//! embedder's display luminance when it gave one. The embedder may change that
+//! luminance during the session ([`InputEvent::DisplayLuminance`]): surface
+//! feedbacks then get `preferred_changed`, outputs `image_description_changed`
+//! and frog surfaces a new `preferred_metadata`. HDR features and
 //! encodings are advertised only when HDR is enabled, so a client never
 //! believes it can present HDR to an SDR session.
 //!
 //! The Wayland protocol is `wayland-protocols`' staging
 //! `color-management-v1`; the frog protocol is vendored from gamescope
 //! (`protocol/frog-color-management-v1.xml`).
+//!
+//! [`InputEvent::DisplayLuminance`]: crate::InputEvent::DisplayLuminance
 
 use std::sync::{
-	Mutex,
+	Arc, Mutex,
 	atomic::{AtomicU64, Ordering},
 };
 
@@ -35,14 +40,14 @@ use smithay::{
 		wp_image_description_info_v1::WpImageDescriptionInfoV1,
 		wp_image_description_v1::{self, WpImageDescriptionV1},
 	},
-	reexports::wayland_server::protocol::wl_surface::WlSurface,
+	reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 	wayland::{
 		Dispatch2, GlobalDispatch2,
 		compositor::{Cacheable, with_states},
 	},
 };
 use wayland_server::{
-	Client, DataInit, DisplayHandle, New, Resource, WEnum,
+	Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
 	backend::{ClientId, GlobalId, ObjectId},
 };
 
@@ -302,6 +307,7 @@ fn set_described(surface: &WlSurface, object: &ObjectId, described: Option<Conte
 pub(crate) struct ColourManagementGlobals {
 	_manager: GlobalId,
 	_frog: GlobalId,
+	live: LivePreferred,
 }
 
 impl ColourManagementGlobals {
@@ -309,27 +315,129 @@ impl ColourManagementGlobals {
 	/// `hdr` says whether the session carries HDR; `luminance` is the target
 	/// display's, reported in the preferred HDR description when known.
 	pub(crate) fn new(display: &DisplayHandle, hdr: bool, luminance: Option<DisplayLuminance>) -> Self {
-		let preferred = Preferred { hdr, luminance };
+		let live = LivePreferred::new(Preferred { hdr, luminance });
 		Self {
 			_manager: display
-				.create_global::<FerriscopeState, WpColorManagerV1, ManagerData>(3, ManagerData { preferred }),
+				.create_global::<FerriscopeState, WpColorManagerV1, ManagerData>(3, ManagerData { live: live.clone() }),
 			_frog: display.create_global::<FerriscopeState, FrogColorManagementFactoryV1, FrogFactoryData>(
 				1,
-				FrogFactoryData { preferred },
+				FrogFactoryData { live: live.clone() },
 			),
+			live,
+		}
+	}
+
+	/// The target display's luminance changed: tell the clients that follow
+	/// the preferred description. Nothing is sent when what the clients see
+	/// stays the same (the same luminance, or an SDR session).
+	pub(crate) fn set_display_luminance(&self, luminance: Option<DisplayLuminance>) {
+		self.live.set_luminance(luminance);
+	}
+}
+
+/// The preferred description, which the embedder may change during the
+/// session, and the objects that are told when it does.
+#[derive(Clone)]
+pub(crate) struct LivePreferred(Arc<Mutex<Live>>);
+
+struct Live {
+	preferred: Preferred,
+	/// The identity of the current preferred description: every object made
+	/// for it reports this one, and `preferred_changed` announces it.
+	identity: u64,
+	feedbacks: Vec<Weak<WpColorManagementSurfaceFeedbackV1>>,
+	outputs: Vec<(Weak<WpColorManagementOutputV1>, Weak<WlOutput>)>,
+	frogs: Vec<Weak<FrogColorManagedSurface>>,
+}
+
+impl LivePreferred {
+	fn new(preferred: Preferred) -> Self {
+		Self(Arc::new(Mutex::new(Live {
+			preferred,
+			identity: NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed),
+			feedbacks: Vec::new(),
+			outputs: Vec::new(),
+			frogs: Vec::new(),
+		})))
+	}
+
+	fn live(&self) -> std::sync::MutexGuard<'_, Live> {
+		self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+	}
+
+	/// The current preferred description and its identity.
+	fn current(&self) -> (Preferred, u64) {
+		let live = self.live();
+		(live.preferred, live.identity)
+	}
+
+	fn hdr(&self) -> bool {
+		self.live().preferred.hdr
+	}
+
+	fn follow_feedback(&self, feedback: &WpColorManagementSurfaceFeedbackV1) {
+		let mut live = self.live();
+		live.feedbacks.retain(|weak| weak.is_alive());
+		live.feedbacks.push(feedback.downgrade());
+	}
+
+	fn follow_output(&self, object: &WpColorManagementOutputV1, output: &WlOutput) {
+		let mut live = self.live();
+		live.outputs.retain(|(weak, _)| weak.is_alive());
+		live.outputs.push((object.downgrade(), output.downgrade()));
+	}
+
+	fn follow_frog(&self, managed: &FrogColorManagedSurface) {
+		let mut live = self.live();
+		live.frogs.retain(|weak| weak.is_alive());
+		live.frogs.push(managed.downgrade());
+	}
+
+	fn set_luminance(&self, luminance: Option<DisplayLuminance>) {
+		let mut live = self.live();
+		let before = live.preferred;
+		live.preferred.luminance = luminance;
+		if live.preferred.target_luminance() == before.target_luminance() {
+			return;
+		}
+		let identity = NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed);
+		live.identity = identity;
+		let preferred = live.preferred;
+		live.feedbacks.retain(|weak| weak.is_alive());
+		for feedback in live.feedbacks.iter().filter_map(|weak| weak.upgrade().ok()) {
+			if feedback.version() >= 2 {
+				feedback.preferred_changed2((identity >> 32) as u32, identity as u32);
+			} else {
+				feedback.preferred_changed(identity as u32);
+			}
+		}
+		live.outputs.retain(|(weak, _)| weak.is_alive());
+		for (object, output) in &live.outputs {
+			let Ok(object) = object.upgrade() else { continue };
+			object.image_description_changed();
+			// The protocol follows the change with the output's `done`.
+			if let Ok(output) = output.upgrade()
+				&& output.version() >= 2
+			{
+				output.done();
+			}
+		}
+		live.frogs.retain(|weak| weak.is_alive());
+		for managed in live.frogs.iter().filter_map(|weak| weak.upgrade().ok()) {
+			send_frog_preferred(&managed, preferred);
 		}
 	}
 }
 
 /// User data of the manager global and object.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct ManagerData {
-	preferred: Preferred,
+	live: LivePreferred,
 }
 
 /// What the compositor prefers: HDR or SDR, and for HDR the target display's
 /// luminance when the embedder gave it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Preferred {
 	hdr: bool,
 	luminance: Option<DisplayLuminance>,
@@ -342,12 +450,12 @@ pub(crate) struct SurfaceData {
 
 /// User data of a `wp_color_management_output_v1`.
 pub(crate) struct OutputData {
-	preferred: Preferred,
+	live: LivePreferred,
 }
 
 /// User data of a `wp_color_management_surface_feedback_v1`.
 pub(crate) struct FeedbackData {
-	preferred: Preferred,
+	live: LivePreferred,
 }
 
 /// User data of a `wp_image_description_creator_params_v1`.
@@ -372,9 +480,9 @@ pub(crate) struct ImageDescriptionData {
 pub(crate) struct InfoData;
 
 /// User data of the frog factory global and object.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct FrogFactoryData {
-	preferred: Preferred,
+	live: LivePreferred,
 }
 
 /// User data of a `frog_color_managed_surface`.
@@ -390,9 +498,10 @@ fn preferred_colour(hdr: bool) -> ContentColour {
 	}
 }
 
-/// Send `ready` for a new image description.
-fn send_ready(description: &WpImageDescriptionV1) {
-	let identity = NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed);
+/// Send `ready` for a new image description, with a new identity or, for the
+/// preferred description, the one it has.
+fn send_ready(description: &WpImageDescriptionV1, identity: Option<u64>) {
+	let identity = identity.unwrap_or_else(|| NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
 	if description.version() >= 2 {
 		description.ready2((identity >> 32) as u32, identity as u32);
 	} else {
@@ -408,9 +517,31 @@ fn init_description(
 	colour: Option<ContentColour>,
 	preferred: Option<Preferred>,
 ) {
+	init_description_with(data_init, new, colour, preferred, None);
+}
+
+/// The current preferred description, with its identity.
+fn init_preferred(data_init: &mut DataInit<'_, FerriscopeState>, new: New<WpImageDescriptionV1>, live: &LivePreferred) {
+	let (preferred, identity) = live.current();
+	init_description_with(
+		data_init,
+		new,
+		Some(preferred_colour(preferred.hdr)),
+		Some(preferred),
+		Some(identity),
+	);
+}
+
+fn init_description_with(
+	data_init: &mut DataInit<'_, FerriscopeState>,
+	new: New<WpImageDescriptionV1>,
+	colour: Option<ContentColour>,
+	preferred: Option<Preferred>,
+	identity: Option<u64>,
+) {
 	let description = data_init.init(new, ImageDescriptionData { colour, preferred });
 	match colour {
-		Some(_) => send_ready(&description),
+		Some(_) => send_ready(&description, identity),
 		None => description.failed(
 			wp_image_description_v1::Cause::Unsupported,
 			"unsupported combination of transfer function and primaries".to_string(),
@@ -488,7 +619,7 @@ impl GlobalDispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 		data_init: &mut DataInit<'_, FerriscopeState>,
 	) {
 		use wp_color_manager_v1::{Feature, Primaries, RenderIntent, TransferFunction};
-		let manager = data_init.init(resource, *self);
+		let manager = data_init.init(resource, self.clone());
 		manager.supported_intent(RenderIntent::Perceptual);
 		manager.supported_feature(Feature::Parametric);
 		manager.supported_feature(Feature::SetLuminances);
@@ -498,7 +629,7 @@ impl GlobalDispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 		manager.supported_tf_named(TransferFunction::Bt1886);
 		manager.supported_tf_named(TransferFunction::Srgb);
 		manager.supported_primaries_named(Primaries::Srgb);
-		if self.preferred.hdr {
+		if self.live.hdr() {
 			manager.supported_feature(Feature::WindowsScrgb);
 			if manager.version() >= 3 {
 				manager.supported_feature(Feature::WindowsBt2100);
@@ -524,13 +655,14 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 		use wp_color_manager_v1::{Error, Request};
 		match request {
 			Request::Destroy => {},
-			Request::GetOutput { id, .. } => {
-				data_init.init(
+			Request::GetOutput { id, output } => {
+				let object = data_init.init(
 					id,
 					OutputData {
-						preferred: self.preferred,
+						live: self.live.clone(),
 					},
 				);
+				self.live.follow_output(&object, &output);
 			},
 			Request::GetSurface { id, surface } => {
 				let object = data_init.init(
@@ -547,12 +679,13 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				}
 			},
 			Request::GetSurfaceFeedback { id, .. } => {
-				data_init.init(
+				let feedback = data_init.init(
 					id,
 					FeedbackData {
-						preferred: self.preferred,
+						live: self.live.clone(),
 					},
 				);
+				self.live.follow_feedback(&feedback);
 			},
 			Request::CreateIccCreator { obj } => {
 				data_init.init(obj, IccData);
@@ -567,7 +700,7 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				);
 			},
 			Request::CreateWindowsScrgb { image_description } => {
-				if self.preferred.hdr {
+				if self.live.hdr() {
 					let colour = ContentColour {
 						kind: ContentKind::ScRgb,
 						metadata: ContentMetadata::default(),
@@ -585,7 +718,7 @@ impl Dispatch2<WpColorManagerV1, FerriscopeState> for ManagerData {
 				}
 			},
 			Request::CreateWindowsBt2100 { image_description } => {
-				if self.preferred.hdr {
+				if self.live.hdr() {
 					let colour = ContentColour {
 						kind: ContentKind::Pq,
 						metadata: ContentMetadata::default(),
@@ -625,12 +758,7 @@ impl Dispatch2<WpColorManagementOutputV1, FerriscopeState> for OutputData {
 		match request {
 			wp_color_management_output_v1::Request::Destroy => {},
 			wp_color_management_output_v1::Request::GetImageDescription { image_description } => {
-				init_description(
-					data_init,
-					image_description,
-					Some(preferred_colour(self.preferred.hdr)),
-					Some(self.preferred),
-				);
+				init_preferred(data_init, image_description, &self.live);
 			},
 			_ => {},
 		}
@@ -697,12 +825,7 @@ impl Dispatch2<WpColorManagementSurfaceFeedbackV1, FerriscopeState> for Feedback
 		match request {
 			Request::Destroy => {},
 			Request::GetPreferred { image_description } | Request::GetPreferredParametric { image_description } => {
-				init_description(
-					data_init,
-					image_description,
-					Some(preferred_colour(self.preferred.hdr)),
-					Some(self.preferred),
-				);
+				init_preferred(data_init, image_description, &self.live);
 			},
 			_ => {},
 		}
@@ -903,7 +1026,7 @@ impl GlobalDispatch2<FrogColorManagementFactoryV1, FerriscopeState> for FrogFact
 		resource: New<FrogColorManagementFactoryV1>,
 		data_init: &mut DataInit<'_, FerriscopeState>,
 	) {
-		data_init.init(resource, *self);
+		data_init.init(resource, self.clone());
 	}
 }
 
@@ -921,7 +1044,8 @@ impl Dispatch2<FrogColorManagementFactoryV1, FerriscopeState> for FrogFactoryDat
 			frog_color_management_factory_v1::Request::Destroy => {},
 			frog_color_management_factory_v1::Request::GetColorManagedSurface { surface, callback } => {
 				let managed = data_init.init(callback, FrogSurfaceData { surface });
-				send_frog_preferred(&managed, self.preferred);
+				send_frog_preferred(&managed, self.live.current().0);
+				self.live.follow_frog(&managed);
 			},
 		}
 	}

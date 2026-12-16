@@ -306,6 +306,7 @@ impl FerriscopeState {
 			InputEvent::Text(text) => self.ime_queue_text(&text),
 			InputEvent::KeyboardLayout { layout, variant } => self.set_client_keyboard_layout(&layout, &variant),
 			InputEvent::TextFieldReports(on) => self.set_text_field_reports(on),
+			InputEvent::DisplayLuminance(luminance) => self.colour_globals.set_display_luminance(luminance),
 			InputEvent::PointerButton { code, pressed } => self.pointer_button(code, pressed),
 			InputEvent::PointerMotion { x, y } => self.warp_pointer(x, y),
 			InputEvent::PointerMotionDelta { dx, dy } => {

@@ -63,6 +63,13 @@ pub enum InputEvent {
 	/// seat's input method; a field that has the focus when reports start is
 	/// reported once its app enables it again. See [`TextFieldChange`](crate::TextFieldChange).
 	TextFieldReports(bool),
+	/// The luminance of the display the output is shown on changed (for
+	/// example, the viewer moved to another screen); `None` goes back to a
+	/// generic 1000 cd/m2 display. In an HDR session, apps that follow the
+	/// preferred description are told: `preferred_changed` on their surface
+	/// feedbacks, `image_description_changed` on their outputs and a new
+	/// `preferred_metadata` on frog surfaces. An SDR session ignores it.
+	DisplayLuminance(Option<crate::DisplayLuminance>),
 	/// Absolute pointer motion, in output logical coordinates.
 	PointerMotion {
 		/// X coordinate.

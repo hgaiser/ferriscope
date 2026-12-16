@@ -349,7 +349,7 @@ pub struct FerriscopeState {
 	/// named by `override_window_content`. `None` before Xwayland is up.
 	xwayland_server_id: Option<u32>,
 	/// `wp_color_manager_v1` and `frog_color_management_factory_v1`.
-	_colour_globals: ColourManagementGlobals,
+	pub(crate) colour_globals: ColourManagementGlobals,
 	/// Typing state shared by the input methods (see [`ime`]).
 	ime: ImeTyper,
 	/// Touch routing state (see [`touch`]).
@@ -734,7 +734,7 @@ impl FerriscopeState {
 			_swapchain_globals: swapchain_globals,
 			swapchain_factories: FactoryRegistry::default(),
 			xwayland_server_id: None,
-			_colour_globals: colour_globals,
+			colour_globals,
 			ime: ImeTyper::default(),
 			touch: TouchState::new(touch_click_mode),
 			pen: PenState::default(),

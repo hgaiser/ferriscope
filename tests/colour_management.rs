@@ -62,7 +62,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Session {
 	compositor: Option<Compositor>,
-	_handles: CompositorHandles,
+	handles: CompositorHandles,
 	ready: Ready,
 	record_dir: PathBuf,
 }
@@ -95,7 +95,7 @@ impl Session {
 		let ready = handles.ready.recv_timeout(READY_TIMEOUT).expect("ready handshake");
 		Self {
 			compositor: Some(compositor),
-			_handles: handles,
+			handles,
 			ready,
 			record_dir,
 		}
@@ -131,6 +131,10 @@ struct Heard {
 	info_done: bool,
 	frog_preferred: Option<(WEnum<frog_color_managed_surface::TransferFunction>, u32, u32)>,
 	frog_max_frame_average: Option<u32>,
+	/// Identities from `preferred_changed` and `preferred_changed2`.
+	preferred_changed: Vec<u64>,
+	output_changed: usize,
+	frog_preferred_count: usize,
 }
 
 struct State {
@@ -300,6 +304,47 @@ impl Dispatch<frog_color_managed_surface::FrogColorManagedSurface, ()> for State
 		} = event;
 		state.heard.frog_preferred = Some((transfer_function, max_luminance, min_luminance));
 		state.heard.frog_max_frame_average = Some(max_full_frame_luminance);
+		state.heard.frog_preferred_count += 1;
+	}
+}
+
+impl Dispatch<wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1,
+		event: wp_color_management_surface_feedback_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			wp_color_management_surface_feedback_v1::Event::PreferredChanged { identity } => {
+				state.heard.preferred_changed.push(u64::from(identity))
+			},
+			wp_color_management_surface_feedback_v1::Event::PreferredChanged2 {
+				identity_hi,
+				identity_lo,
+			} => state
+				.heard
+				.preferred_changed
+				.push((u64::from(identity_hi) << 32) | u64::from(identity_lo)),
+			_ => {},
+		}
+	}
+}
+
+impl Dispatch<wp_color_management_output_v1::WpColorManagementOutputV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &wp_color_management_output_v1::WpColorManagementOutputV1,
+		event: wp_color_management_output_v1::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wp_color_management_output_v1::Event::ImageDescriptionChanged = event {
+			state.heard.output_changed += 1;
+		}
 	}
 }
 
@@ -307,8 +352,6 @@ delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_output::WlOutput);
 delegate_noop!(State: ignore wp_color_management_surface_v1::WpColorManagementSurfaceV1);
-delegate_noop!(State: ignore wp_color_management_output_v1::WpColorManagementOutputV1);
-delegate_noop!(State: ignore wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1);
 delegate_noop!(State: ignore WpImageDescriptionCreatorParamsV1);
 delegate_noop!(State: ignore frog_color_management_factory_v1::FrogColorManagementFactoryV1);
 
@@ -621,4 +664,124 @@ fn frog_surfaces_get_the_display_as_preferred_metadata() {
 		let full_frame = client.state.heard.frog_max_frame_average.expect("preferred_metadata");
 		assert_eq!((max, min, full_frame), expected);
 	}
+}
+
+/// The targets of a new preferred description from `feedback` and `output`.
+fn targets_now(
+	client: &mut Client,
+	feedback: &wp_color_management_surface_feedback_v1::WpColorManagementSurfaceFeedbackV1,
+	output: &wp_color_management_output_v1::WpColorManagementOutputV1,
+) -> [Vec<String>; 2] {
+	let qh = client.qh();
+	let mut targets = Vec::new();
+	for description in [feedback.get_preferred(&qh, ()), output.get_image_description(&qh, ())] {
+		let _info = description.get_information(&qh, ());
+		client.roundtrip().expect("roundtrip");
+		let info = std::mem::take(&mut client.state.heard.info);
+		targets.push(info.into_iter().filter(|line| line.starts_with("target_")).collect());
+	}
+	targets.try_into().expect("two descriptions")
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn a_new_display_luminance_is_announced_and_preferred() {
+	let session = Session::start_for(true, Some(DISPLAY));
+	let mut client = session.client();
+	let manager = client.manager();
+	let qh = client.qh();
+	let surface = client.surface();
+	let feedback = manager.get_surface_feedback(&surface, &qh, ());
+	let wl_output: wl_output::WlOutput = client.globals.bind(&qh, 1..=4, ()).expect("wl_output");
+	let output = manager.get_output(&wl_output, &qh, ());
+	let factory: frog_color_management_factory_v1::FrogColorManagementFactoryV1 = client
+		.globals
+		.bind(&qh, 1..=1, ())
+		.expect("frog_color_management_factory_v1");
+	let frog_surface = client.surface();
+	let _managed = factory.get_color_managed_surface(&frog_surface, &qh, ());
+	client.roundtrip().expect("roundtrip");
+	assert_eq!(client.state.heard.frog_preferred_count, 1);
+	let ready_before = client.state.heard.ready.len();
+	let _ = targets_now(&mut client, &feedback, &output);
+	let first = client.state.heard.ready[ready_before];
+	assert_eq!(
+		client.state.heard.ready[ready_before + 1],
+		first,
+		"the feedback and the output give the same preferred description"
+	);
+
+	let input = &session.handles.input;
+	let send = |luminance| {
+		input
+			.send(ferriscope::InputEvent::DisplayLuminance(luminance))
+			.expect("send")
+	};
+	// The same display again: nothing to tell.
+	send(Some(DISPLAY));
+	std::thread::sleep(Duration::from_millis(200));
+	client.roundtrip().expect("roundtrip");
+	assert!(client.state.heard.preferred_changed.is_empty());
+	assert_eq!(client.state.heard.output_changed, 0);
+
+	let brighter = DisplayLuminance {
+		min: 100,
+		max: 1500,
+		max_frame_average: 600,
+	};
+	send(Some(brighter));
+	std::thread::sleep(Duration::from_millis(200));
+	client.roundtrip().expect("roundtrip");
+	assert_eq!(client.state.heard.preferred_changed.len(), 1);
+	assert_eq!(client.state.heard.output_changed, 1);
+	assert_eq!(client.state.heard.frog_preferred_count, 2);
+	assert_eq!(
+		client.state.heard.frog_preferred.map(|(_, max, min)| (max, min)),
+		Some((1500, 100))
+	);
+	assert_eq!(client.state.heard.frog_max_frame_average, Some(600));
+	let ready_before = client.state.heard.ready.len();
+	for targets in targets_now(&mut client, &feedback, &output) {
+		assert_eq!(
+			targets,
+			[
+				"target_luminance 100 1500",
+				"target_max_cll 1500",
+				"target_max_fall 600"
+			]
+		);
+	}
+	// The announced identity is the new preferred description's.
+	let announced = client.state.heard.preferred_changed[0];
+	assert_eq!(u64::from(client.state.heard.ready[ready_before]), announced);
+	assert_ne!(u64::from(first), announced);
+
+	// Back to a generic display.
+	send(None);
+	std::thread::sleep(Duration::from_millis(200));
+	client.roundtrip().expect("roundtrip");
+	assert_eq!(client.state.heard.preferred_changed.len(), 2);
+	for targets in targets_now(&mut client, &feedback, &output) {
+		assert_eq!(targets, ["target_luminance 50 1000"]);
+	}
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn an_sdr_session_ignores_the_display_luminance() {
+	let session = Session::start_for(false, None);
+	let mut client = session.client();
+	let manager = client.manager();
+	let qh = client.qh();
+	let surface = client.surface();
+	let _feedback = manager.get_surface_feedback(&surface, &qh, ());
+	client.roundtrip().expect("roundtrip");
+	session
+		.handles
+		.input
+		.send(ferriscope::InputEvent::DisplayLuminance(Some(DISPLAY)))
+		.expect("send");
+	std::thread::sleep(Duration::from_millis(200));
+	client.roundtrip().expect("roundtrip");
+	assert!(client.state.heard.preferred_changed.is_empty());
 }
