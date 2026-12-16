@@ -42,6 +42,7 @@ use wayland_protocols::{
 			zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 		},
 		relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1},
+		text_input::zv3::client::{zwp_text_input_manager_v3, zwp_text_input_v3},
 	},
 	xdg::{
 		activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1},
@@ -278,6 +279,15 @@ pub enum CommandKind {
 	},
 	/// Destroy the layer surface.
 	DestroyLayer,
+	/// Enable a `zwp_text_input_v3` (created on first use) with a content type, as a text
+	/// field that takes the focus does: a password field with `password`, else plain text with
+	/// completion, spellcheck and automatic capitals.
+	EnableTextInput {
+		/// A password field.
+		password: bool,
+	},
+	/// Disable the text input, as a text field that lets the focus go does.
+	DisableTextInput,
 }
 
 /// A mapped layer surface and the objects that keep it alive.
@@ -351,6 +361,8 @@ struct App {
 	relative_manager: zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
 	pointer_constraints: zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
 	activation: xdg_activation_v1::XdgActivationV1,
+	text_input_manager: zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+	text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
 	parent: Option<MappedSurface>,
 	child: Option<MappedSurface>,
 	second: Option<MappedSurface>,
@@ -731,6 +743,31 @@ impl App {
 			CommandKind::SetCursor => self.set_cursor(qh),
 			CommandKind::Activate => self.activate(queue, qh, Target::Parent),
 			CommandKind::ActivateSecond => self.activate(queue, qh, Target::Second),
+			CommandKind::EnableTextInput { password } => {
+				use zwp_text_input_v3::{ContentHint, ContentPurpose};
+				let text_input = self
+					.text_input
+					.get_or_insert_with(|| self.text_input_manager.get_text_input(&self._seat, qh, ()));
+				text_input.enable();
+				if password {
+					text_input.set_content_type(
+						ContentHint::HiddenText | ContentHint::SensitiveData,
+						ContentPurpose::Password,
+					);
+				} else {
+					text_input.set_content_type(
+						ContentHint::Completion | ContentHint::Spellcheck | ContentHint::AutoCapitalization,
+						ContentPurpose::Normal,
+					);
+				}
+				text_input.commit();
+			},
+			CommandKind::DisableTextInput => {
+				if let Some(text_input) = &self.text_input {
+					text_input.disable();
+					text_input.commit();
+				}
+			},
 			CommandKind::DestroyParent => {
 				if let Some(parent) = self.parent.take() {
 					parent.destroy();
@@ -788,6 +825,8 @@ delegate_noop!(App: ignore wl_region::WlRegion);
 delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 delegate_noop!(App: ignore xdg_activation_v1::XdgActivationV1);
+delegate_noop!(App: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
+delegate_noop!(App: ignore zwp_text_input_v3::ZwpTextInputV3);
 delegate_noop!(App: ignore xdg_positioner::XdgPositioner);
 delegate_noop!(App: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 
@@ -1315,6 +1354,12 @@ fn run_inner(
 				1..=1,
 			)?,
 			activation: bind_global::<xdg_activation_v1::XdgActivationV1>(&globals, qhandle, 1..=1)?,
+			text_input_manager: bind_global::<zwp_text_input_manager_v3::ZwpTextInputManagerV3>(
+				&globals,
+				qhandle,
+				1..=1,
+			)?,
+			text_input: None,
 			parent: None,
 			child: None,
 			second: None,

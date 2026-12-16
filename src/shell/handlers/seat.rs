@@ -12,7 +12,10 @@ use smithay::{
 		pointer::CursorImageStatus,
 		tablet::TabletSeatHandler,
 	},
-	reexports::wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface},
+	reexports::{
+		wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{ContentHint, ContentPurpose},
+		wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface},
+	},
 	utils::{IsAlive, Serial},
 	wayland::{
 		compositor::with_states,
@@ -21,6 +24,7 @@ use smithay::{
 			SelectionHandler,
 			data_device::{DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus},
 		},
+		text_input::{TextInputActivation, TextInputSeat},
 	},
 	xwayland::X11Surface,
 };
@@ -160,6 +164,8 @@ impl SeatHandler for FerriscopeState {
 			.and_then(FocusTarget::wl_surface)
 			.and_then(|surface| self.display_handle.get_client(surface.id()).ok());
 		set_data_device_focus(&self.display_handle, seat, client);
+		// smithay sends the text input `leave` without a deactivation: the field lost the focus.
+		self.text_field_change(crate::TextFieldChange::Lowered);
 	}
 
 	fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
@@ -253,3 +259,49 @@ impl DataDeviceHandler for FerriscopeState {
 impl DndGrabHandler for FerriscopeState {}
 
 impl WaylandDndGrabHandler for FerriscopeState {}
+
+impl TextInputActivation for FerriscopeState {
+	fn activated(&mut self, content_type: Option<(ContentHint, ContentPurpose)>) {
+		self.text_field_change(crate::TextFieldChange::Raised(crate::TextField::from_content_type(
+			content_type,
+		)));
+	}
+
+	fn deactivated(&mut self) {
+		self.text_field_change(crate::TextFieldChange::Lowered);
+	}
+}
+
+impl FerriscopeState {
+	/// Start or stop the reports of the focused text field ([`crate::InputEvent::TextFieldReports`]).
+	pub(crate) fn set_text_field_reports(&mut self, on: bool) {
+		if self.text_field_reports == on {
+			return;
+		}
+		tracing::debug!(on, "text field reports");
+		// Off first, so the `leave` that stopping sends reports nothing.
+		self.text_field_reports = on;
+		self.text_field = None;
+		self.seat.text_input().set_compositor_input_method(on);
+	}
+
+	/// Report a change of the focused text field, while reports are on. A lower without a raise
+	/// before it is not reported, and neither is a raise that repeats the last one.
+	fn text_field_change(&mut self, change: crate::TextFieldChange) {
+		if !self.text_field_reports {
+			return;
+		}
+		let field = match change {
+			crate::TextFieldChange::Raised(field) => Some(field),
+			crate::TextFieldChange::Lowered => None,
+		};
+		if field == self.text_field {
+			return;
+		}
+		self.text_field = field;
+		tracing::debug!(?change, "text field");
+		if let Some(updates) = &self.text_fields {
+			let _ = updates.send(change);
+		}
+	}
+}

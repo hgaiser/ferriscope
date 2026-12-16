@@ -57,6 +57,12 @@ pub enum InputEvent {
 		/// XKB variant of the layout, such as `nodeadkeys`; empty for the default.
 		variant: String,
 	},
+	/// Report the apps' focused text field (`zwp_text_input_v3`) to
+	/// [`CompositorHandles::text_fields`](crate::CompositorHandles::text_fields)
+	/// (`true`), or stop (`false`). While on, the compositor acts as the
+	/// seat's input method; a field that has the focus when reports start is
+	/// reported once its app enables it again. See [`TextFieldChange`](crate::TextFieldChange).
+	TextFieldReports(bool),
 	/// Absolute pointer motion, in output logical coordinates.
 	PointerMotion {
 		/// X coordinate.

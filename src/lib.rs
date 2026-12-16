@@ -185,6 +185,7 @@ mod shell;
 mod sink;
 mod steam;
 mod swapchain;
+mod text_field;
 mod touch;
 mod vulkan;
 
@@ -209,6 +210,7 @@ pub use keyboard::KeyboardConfig;
 pub use seat::{InputEvent, PenEvent, PenTool, pen_tilt};
 #[cfg(feature = "test-support")]
 pub use steam::display_id_to_server_id;
+pub use text_field::{TextField, TextFieldChange, TextFieldReceiver, TextPurpose};
 pub use touch::TouchClickMode;
 pub use vulkan::VulkanInstance;
 

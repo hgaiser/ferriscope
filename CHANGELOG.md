@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `CompositorHandles::focus` (`FocusReceiver`): learn when an app window takes the focus and when none has it, for example to cover a stream until the app's window is up.
 - Add `InputEvent::KeyboardLayout`: set the keyboard layout while the compositor runs, for a remote device that types with another layout. Steam's `GAMESCOPE_KEYBOARD_LAYOUT` still goes over it.
 - Add `CompositorHandles::clipboard` (`ClipboardSender`) and `CompositorHandles::copies` (`ClipboardReceiver`): put text or a PNG on the session's clipboard, and get what the session's apps copy.
+- Add `CompositorHandles::text_fields` (`TextFieldReceiver`, `TextFieldChange`, `TextField`) and `InputEvent::TextFieldReports`: learn when a native Wayland app's text field takes the keyboard focus (`zwp_text_input_v3`), with what it takes, and when no field has it any more, for an embedder that shows its own keyboard.
 - Add `CompositorConfig::display_luminance` (`DisplayLuminance`): the luminance of the display the frames are shown on, reported to apps as the target of the preferred HDR description (`target_luminance`, `target_max_cll`, `target_max_fall`, and frog's `preferred_metadata`).
 
 ### Fixed

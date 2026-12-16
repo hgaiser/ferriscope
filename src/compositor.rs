@@ -118,6 +118,10 @@ pub struct CompositorHandles {
 	pub cursor_updates: CursorReceiver,
 	/// Whether an app window has the focus, at each change.
 	pub focus: FocusReceiver,
+	/// The apps' focused text field, while [`InputEvent::TextFieldReports`] is on.
+	///
+	/// [`InputEvent::TextFieldReports`]: crate::InputEvent::TextFieldReports
+	pub text_fields: crate::TextFieldReceiver,
 	/// Move the clients' frame clock, to time frames for a remote display.
 	pub pacing: PacingSender,
 	/// One-shot readiness handshake; fires after the socket is live.
@@ -382,6 +386,7 @@ impl Compositor {
 		let (cursor_tx, cursor_rx) = calloop::channel::channel::<bool>();
 		let (cursor_updates_tx, cursor_updates_rx) = mpsc::channel::<CursorUpdate>();
 		let (focus_tx, focus_rx) = mpsc::channel::<bool>();
+		let (text_fields_tx, text_fields_rx) = mpsc::channel::<crate::TextFieldChange>();
 		let (pacing_tx, pacing_rx) = calloop::channel::channel::<FramePacing>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
@@ -407,6 +412,7 @@ impl Compositor {
 					cursor: cursor_rx,
 					cursor_updates: cursor_updates_tx,
 					focus_updates: focus_tx,
+					text_fields: text_fields_tx,
 					pacing: pacing_rx,
 					ready: ready_tx,
 					signal: signal_tx,
@@ -450,6 +456,7 @@ impl Compositor {
 				cursor: CursorControl(cursor_tx),
 				cursor_updates: CursorReceiver(cursor_updates_rx),
 				focus: FocusReceiver(focus_rx),
+				text_fields: crate::TextFieldReceiver(text_fields_rx),
 				pacing: PacingSender(pacing_tx),
 				ready: ready_rx,
 			},

@@ -312,6 +312,12 @@ pub struct FerriscopeState {
 	focus_updates: Option<std::sync::mpsc::Sender<bool>>,
 	/// Whether an app window had the focus at the last focus pass.
 	app_focused: bool,
+	/// Where the changes of the focused text field go.
+	text_fields: Option<std::sync::mpsc::Sender<crate::TextFieldChange>>,
+	/// Whether the embedder asks for text field reports.
+	text_field_reports: bool,
+	/// The field of the last report, while it was a raise.
+	text_field: Option<crate::TextField>,
 	/// The embedder's frame pacing; taken when the sources are inserted.
 	pacing: Option<calloop::channel::Channel<crate::compositor::FramePacing>>,
 	/// Whether the cursor is apart from the frames.
@@ -379,6 +385,8 @@ pub(crate) struct Endpoints {
 	pub cursor_updates: std::sync::mpsc::Sender<crate::compositor::CursorUpdate>,
 	/// Where the changes of the app focus go.
 	pub focus_updates: std::sync::mpsc::Sender<bool>,
+	/// Where the changes of the focused text field go.
+	pub text_fields: std::sync::mpsc::Sender<crate::TextFieldChange>,
 	/// The embedder's frame pacing.
 	pub pacing: calloop::channel::Channel<crate::compositor::FramePacing>,
 	/// One-shot ready signal.
@@ -448,6 +456,7 @@ impl FerriscopeState {
 			cursor: cursor_control,
 			cursor_updates,
 			focus_updates,
+			text_fields,
 			pacing,
 			ready,
 			signal: _,
@@ -604,6 +613,8 @@ impl FerriscopeState {
 		// `gamescope_input_method_manager`: Steam's on-screen keyboard.
 		// A global outlives its id, so the id is not kept.
 		let _ = crate::ime::global(&display_handle);
+		// `zwp_text_input_manager_v3`: the apps' text fields, for the embedder's keyboard.
+		let _ = smithay::wayland::text_input::TextInputManagerState::new::<Self>(&display_handle);
 
 		#[cfg(feature = "test-support")]
 		let control = config
@@ -708,6 +719,9 @@ impl FerriscopeState {
 			cursor_updates: Some(cursor_updates),
 			focus_updates: Some(focus_updates),
 			app_focused: false,
+			text_fields: Some(text_fields),
+			text_field_reports: false,
+			text_field: None,
 			pacing: Some(pacing),
 			cursor_separate: false,
 			cursor_reported: cursor_export::Reported::default(),

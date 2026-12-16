@@ -720,3 +720,75 @@ fn wayland_focus_reaches_the_embedder() {
 	started.client.shutdown();
 	assert!(started.guard.stop(), "compositor stopped cleanly");
 }
+
+/// The embedder learns when a text field takes the keyboard focus, what it takes, and when no
+/// field has it any more: by a disable, and by the keyboard focus moving to another window.
+#[test]
+#[ignore = "requires GPU; native Wayland client with a zwp_text_input_v3"]
+fn wayland_text_fields_reach_the_embedder() {
+	use ferriscope::{InputEvent, TextField, TextFieldChange, TextPurpose};
+
+	let mut started = support::start(support::ClientOptions::default());
+	let next = |started: &support::Started| {
+		let deadline = std::time::Instant::now() + EVENT_TIMEOUT;
+		while std::time::Instant::now() < deadline {
+			if let Some(change) = started._handles.text_fields.try_recv() {
+				return Some(change);
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
+		None
+	};
+	let deadline = std::time::Instant::now() + POINTER_TIMEOUT;
+	while started._handles.focus.try_recv() != Some(true) {
+		assert!(std::time::Instant::now() < deadline, "the window took no focus");
+		thread::sleep(Duration::from_millis(10));
+	}
+
+	// Without reports, a field changes nothing.
+	assert!(started.client.command(CommandKind::EnableTextInput { password: false }));
+	thread::sleep(SETTLE);
+	assert_eq!(
+		started._handles.text_fields.try_recv(),
+		None,
+		"reported before reports started"
+	);
+	assert!(started.client.command(CommandKind::DisableTextInput));
+
+	started._handles.input.send(InputEvent::TextFieldReports(true)).unwrap();
+	assert!(started.client.command(CommandKind::EnableTextInput { password: false }));
+	assert_eq!(
+		next(&started),
+		Some(TextFieldChange::Raised(TextField {
+			purpose: TextPurpose::Normal,
+			multiline: false,
+			sensitive: false,
+			lowercase: false,
+		})),
+		"the text field's raise"
+	);
+	assert!(started.client.command(CommandKind::EnableTextInput { password: true }));
+	match next(&started) {
+		Some(TextFieldChange::Raised(field)) => {
+			assert_eq!(field.purpose, TextPurpose::Password);
+			assert!(field.sensitive, "a password field is sensitive");
+		},
+		other => panic!("expected the password field's raise, got {other:?}"),
+	}
+	assert!(started.client.command(CommandKind::DisableTextInput));
+	assert_eq!(next(&started), Some(TextFieldChange::Lowered), "the disable's lower");
+
+	// A field that has the focus when another window takes it is lowered.
+	assert!(started.client.command(CommandKind::EnableTextInput { password: false }));
+	assert!(matches!(next(&started), Some(TextFieldChange::Raised(_))));
+	assert!(started.client.command(CommandKind::CreateSecondToplevel));
+	assert_eq!(next(&started), Some(TextFieldChange::Lowered), "the focus move's lower");
+
+	started
+		._handles
+		.input
+		.send(InputEvent::TextFieldReports(false))
+		.unwrap();
+	started.client.shutdown();
+	assert!(started.guard.stop(), "compositor stopped cleanly");
+}
