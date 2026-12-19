@@ -93,6 +93,9 @@ mod pen;
 mod presentation;
 mod render;
 mod schedule;
+mod second_output;
+
+pub(crate) use second_output::Request as SecondOutputRequest;
 mod sync;
 mod touch;
 mod windows;
@@ -320,6 +323,9 @@ pub struct FerriscopeState {
 	text_field: Option<crate::TextField>,
 	/// The embedder's frame pacing; taken when the sources are inserted.
 	pacing: Option<calloop::channel::Channel<crate::compositor::FramePacing>>,
+	second_output_requests: Option<calloop::channel::Channel<second_output::Request>>,
+	/// The second output, while the embedder has it open.
+	second_output: Option<second_output::SecondOutput>,
 	/// Whether the cursor is apart from the frames.
 	cursor_separate: bool,
 	/// What was last reported about the cursor.
@@ -389,6 +395,8 @@ pub(crate) struct Endpoints {
 	pub text_fields: std::sync::mpsc::Sender<crate::TextFieldChange>,
 	/// The embedder's frame pacing.
 	pub pacing: calloop::channel::Channel<crate::compositor::FramePacing>,
+	/// The embedder's requests for the second output.
+	pub second_output: calloop::channel::Channel<second_output::Request>,
 	/// One-shot ready signal.
 	pub ready: std::sync::mpsc::SyncSender<Ready>,
 	/// Hand-off point for the event loop's stop signal.
@@ -458,6 +466,7 @@ impl FerriscopeState {
 			focus_updates,
 			text_fields,
 			pacing,
+			second_output,
 			ready,
 			signal: _,
 			stop,
@@ -723,6 +732,8 @@ impl FerriscopeState {
 			text_field_reports: false,
 			text_field: None,
 			pacing: Some(pacing),
+			second_output_requests: Some(second_output),
+			second_output: None,
 			cursor_separate: false,
 			cursor_reported: cursor_export::Reported::default(),
 			ready: Some(ready),
@@ -899,6 +910,16 @@ impl FerriscopeState {
 					calloop::channel::Event::Closed => {},
 				})
 				.map_err(|e| Error::Wayland(format!("insert pacing channel: {e:?}")))?;
+		}
+
+		if let Some(requests) = self.second_output_requests.take() {
+			event_loop
+				.handle()
+				.insert_source(requests, |event, _, state: &mut Self| match event {
+					calloop::channel::Event::Msg(request) => state.second_output_request(request),
+					calloop::channel::Event::Closed => {},
+				})
+				.map_err(|e| Error::Wayland(format!("insert second output channel: {e:?}")))?;
 		}
 
 		if let Some(cursor) = self.cursor_control.take() {

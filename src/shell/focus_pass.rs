@@ -208,8 +208,11 @@ impl FerriscopeState {
 
 	/// Run the pure selection over the cache.
 	fn pick_focus(&self) -> Picked {
-		let x11 = self.windows.x11_metas();
-		let xdg = self.windows.xdg_metas();
+		// The second output's windows are drawn there, apart from the pass.
+		let mut x11 = self.windows.x11_metas();
+		let mut xdg = self.windows.xdg_metas();
+		x11.retain(|meta| !self.on_second_output(meta));
+		xdg.retain(|meta| !self.on_second_output(meta));
 		// `steam` is the one switch: Steam mode is Steam-controlled focus.
 		let strategy = if self.config.steam {
 			FocusStrategy::SteamControlled

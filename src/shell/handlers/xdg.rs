@@ -62,7 +62,13 @@ impl XdgShellHandler for FerriscopeState {
 		}
 	}
 
-	fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<wl_output::WlOutput>) {
+	fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<wl_output::WlOutput>) {
+		// A window that asks for the second output goes there.
+		if let Some(output) = &output
+			&& self.fullscreen_on_second_output(&surface, output)
+		{
+			return;
+		}
 		// Only the single fullscreen window is fullscreened; a transient asking
 		// to be fullscreen stays a dialog.
 		if surface.parent().is_none() {

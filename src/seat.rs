@@ -77,6 +77,16 @@ pub enum InputEvent {
 		/// Y coordinate.
 		y: f64,
 	},
+	/// Absolute pointer motion on the second output (see
+	/// [`SecondScreen`](crate::SecondScreen)), in its own logical coordinates: the pointer goes
+	/// to the window there. Buttons and scrolling then go to that window, until motion on the
+	/// first output takes the pointer back. Ignored while there is no second output.
+	SecondScreenPointerMotion {
+		/// X coordinate.
+		x: f64,
+		/// Y coordinate.
+		y: f64,
+	},
 	/// A pointer button press or release, by evdev button code.
 	PointerButton {
 		/// evdev button code (`BTN_*`).

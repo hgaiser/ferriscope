@@ -124,6 +124,8 @@ pub struct CompositorHandles {
 	pub text_fields: crate::TextFieldReceiver,
 	/// Move the clients' frame clock, to time frames for a remote display.
 	pub pacing: PacingSender,
+	/// Open and close a second output beside the first.
+	pub second_screen: SecondScreen,
 	/// One-shot readiness handshake; fires after the socket is live.
 	pub ready: Receiver<Ready>,
 }
@@ -364,6 +366,35 @@ impl StopHandle {
 	}
 }
 
+/// Opens and closes a second output beside the first, for a second screen of the session.
+///
+/// The output is a second `wl_output` at the first output's right edge, so the session's apps
+/// see a second monitor. A window an app puts on it (an X11 window whose centre lies on it, or
+/// a Wayland toplevel fullscreen on it) is shown there and not on the first output; the topmost
+/// one at its corner is scaled to fill it. Its frames are SDR, without the cursor, and come at
+/// the session rate while something changes, at least once a second.
+#[derive(Clone)]
+pub struct SecondScreen(calloop::channel::Sender<crate::shell::SecondOutputRequest>);
+
+impl SecondScreen {
+	/// Open the second output at `width` x `height` (even, at most 16384), replacing an open
+	/// one. Its frames come on the returned receiver; dropping it closes the output.
+	pub fn open(&self, width: u32, height: u32) -> Result<FrameReceiver> {
+		let (frames, receiver) = delivery::channel();
+		self.0
+			.send(crate::shell::SecondOutputRequest::Open { width, height, frames })
+			.map_err(|_| Error::Wayland("compositor stopped".into()))?;
+		Ok(receiver)
+	}
+
+	/// Close the second output. Its windows go back to the first.
+	pub fn close(&self) -> Result<()> {
+		self.0
+			.send(crate::shell::SecondOutputRequest::Close)
+			.map_err(|_| Error::Wayland("compositor stopped".into()))
+	}
+}
+
 /// The producer end: owns the compositor thread and its stop signal.
 pub struct Compositor {
 	thread: Option<std::thread::JoinHandle<Result<()>>>,
@@ -388,6 +419,7 @@ impl Compositor {
 		let (focus_tx, focus_rx) = mpsc::channel::<bool>();
 		let (text_fields_tx, text_fields_rx) = mpsc::channel::<crate::TextFieldChange>();
 		let (pacing_tx, pacing_rx) = calloop::channel::channel::<FramePacing>();
+		let (second_tx, second_rx) = calloop::channel::channel::<crate::shell::SecondOutputRequest>();
 		let (ready_tx, ready_rx) = mpsc::sync_channel::<Ready>(1);
 		let (signal_tx, signal_rx) = mpsc::sync_channel::<LoopSignal>(1);
 		let stop = Arc::new(AtomicBool::new(false));
@@ -414,6 +446,7 @@ impl Compositor {
 					focus_updates: focus_tx,
 					text_fields: text_fields_tx,
 					pacing: pacing_rx,
+					second_output: second_rx,
 					ready: ready_tx,
 					signal: signal_tx,
 					stop: thread_stop,
@@ -458,6 +491,7 @@ impl Compositor {
 				focus: FocusReceiver(focus_rx),
 				text_fields: crate::TextFieldReceiver(text_fields_rx),
 				pacing: PacingSender(pacing_tx),
+				second_screen: SecondScreen(second_tx),
 				ready: ready_rx,
 			},
 		))

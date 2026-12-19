@@ -53,6 +53,7 @@ impl CompositorHandler for FerriscopeState {
 		}
 		self.commit_popup(surface);
 		self.commit_layer(surface);
+		self.second_output_commit();
 		let now = std::time::Instant::now();
 		if is_sync_subsurface(surface) {
 			self.scheduler.commit(now);

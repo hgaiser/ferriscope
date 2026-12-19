@@ -71,6 +71,7 @@ impl FerriscopeState {
 			self.config.height = mode.height;
 			self.resize_frames();
 			self.fit_windows_to_output(old);
+			self.move_second_output();
 			let output = self.output_rect();
 			let location = self.cursor.location;
 			self.cursor.location = Point::from((
@@ -106,7 +107,16 @@ impl FerriscopeState {
 	/// such as a game at its own resolution, keep their size and are scaled.
 	fn fit_windows_to_output(&mut self, old: Rectangle<i32, smithay::utils::Logical>) {
 		let target = self.output_rect();
-		for window in self.windows.windows() {
+		// The second output's windows keep its size.
+		let held: Vec<smithay::desktop::Window> = self
+			.windows
+			.x11_metas()
+			.into_iter()
+			.chain(self.windows.xdg_metas())
+			.filter(|meta| self.on_second_output(meta))
+			.filter_map(|meta| self.windows.window(meta.id).cloned())
+			.collect();
+		for window in self.windows.windows().filter(|window| !held.contains(window)) {
 			if let Some(toplevel) = window.toplevel() {
 				toplevel.with_pending_state(|state| state.size = Some(target.size));
 				toplevel.send_pending_configure();

@@ -309,6 +309,7 @@ impl FerriscopeState {
 			InputEvent::DisplayLuminance(luminance) => self.colour_globals.set_display_luminance(luminance),
 			InputEvent::PointerButton { code, pressed } => self.pointer_button(code, pressed),
 			InputEvent::PointerMotion { x, y } => self.warp_pointer(x, y),
+			InputEvent::SecondScreenPointerMotion { x, y } => self.second_output_pointer(x, y),
 			InputEvent::PointerMotionDelta { dx, dy } => {
 				// Relative motion is the mouselook path and always flows: a
 				// client with a `zwp_relative_pointer` object receives it even

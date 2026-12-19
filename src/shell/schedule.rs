@@ -521,6 +521,7 @@ impl FerriscopeState {
 		// Latency tooling: the session-rate tick (frame callbacks, FIFO).
 		tracing::trace!(target: "ferriscope::latency", "tick");
 		let ticked = self.send_frame_callbacks();
+		self.service_second_output(now);
 		// The callback tick emulates a vblank at the session rate, which is
 		// what releases FIFO barriers: independent of delivery, so a hidden
 		// window or a stalled consumer does not hold a client.
