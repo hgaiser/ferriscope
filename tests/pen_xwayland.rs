@@ -45,6 +45,7 @@ fn sample(contact: bool, x: f64, y: f64) -> InputEvent {
 		pressure: contact.then_some(0.6),
 		distance: (!contact).then_some(0.3),
 		tilt: None,
+		rotation: None,
 		buttons: 0,
 	})
 }

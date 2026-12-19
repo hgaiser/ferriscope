@@ -30,6 +30,7 @@ pub enum PenLogEvent {
 		x: f64,
 		y: f64,
 	},
+	Rotation(f64),
 	Button {
 		button: u32,
 		pressed: bool,
@@ -166,6 +167,7 @@ impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for App {
 			Event::Pressure { pressure } => PenLogEvent::Pressure(pressure),
 			Event::Distance { distance } => PenLogEvent::Distance(distance),
 			Event::Tilt { tilt_x, tilt_y } => PenLogEvent::Tilt { x: tilt_x, y: tilt_y },
+			Event::Rotation { degrees } => PenLogEvent::Rotation(degrees),
 			Event::Button {
 				button,
 				state: WEnum::Value(button_state),

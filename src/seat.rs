@@ -184,6 +184,10 @@ pub struct PenEvent {
 	/// `x` is positive when the stylus leans right, `y` positive when it leans
 	/// towards the user. [`pen_tilt`] converts Moonlight's rotation and tilt.
 	pub tilt: Option<(f64, f64)>,
+	/// The rotation of the stylus about its own axis (barrel roll), in degrees
+	/// clockwise (`0.0..360.0`), as `zwp_tablet_tool_v2.rotation`. `None` leaves
+	/// the axis unreported.
+	pub rotation: Option<f64>,
 	/// Stylus buttons held: bit 0 is `BTN_STYLUS`, bit 1 `BTN_STYLUS2`, bit 2
 	/// `BTN_STYLUS3` (Moonlight's `PEN_BUTTON_*` order). Changed bits send
 	/// press/release events.

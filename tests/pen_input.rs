@@ -91,7 +91,10 @@ fn pen_lifecycle_reaches_the_client() {
 	let parent = started.client.surface_id(Target::Parent).expect("parent surface id");
 
 	// Hover enters proximity on the surface and reports the distance.
-	send_and_frame(&mut started, "pen pen hover 100 80 distance=0.5 tilt=10,-20\n");
+	send_and_frame(
+		&mut started,
+		"pen pen hover 100 80 distance=0.5 tilt=10,-20 rotation=270\n",
+	);
 	let log = started.client.snapshot();
 	assert!(
 		log.pen.contains(&PenLogEvent::ProximityIn {
@@ -109,6 +112,7 @@ fn pen_lifecycle_reaches_the_client() {
 		"{:?}",
 		log.pen
 	);
+	assert!(log.pen.contains(&PenLogEvent::Rotation(270.0)), "{:?}", log.pen);
 	assert!(!log.pen.contains(&PenLogEvent::Down), "hover must not send down");
 
 	// Contact: pressure, tip down at the new position, a stylus button.

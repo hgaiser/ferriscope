@@ -20,7 +20,7 @@
 //! touch-cancel the touch session was cancelled
 //! touch-frame end of a group of touch events
 //! text <text> type the rest of the line (escapes: \\ \n \t \s for a space)
-//! pen <pen|eraser> <hover|contact> <x> <y> [pressure=<v>] [distance=<v>] [tilt=<x>,<y>] [buttons=<mask>]
+//! pen <pen|eraser> <hover|contact> <x> <y> [pressure=<v>] [distance=<v>] [tilt=<x>,<y>] [rotation=<degrees>] [buttons=<mask>]
 //! a pen sample, logical output coords
 //! pen-buttons <mask> the pen's stylus buttons changed
 //! pen-leave the pen left proximity
@@ -300,6 +300,7 @@ fn parse_pen(command: &str, args: &[&str]) -> Result<PenEvent> {
 		pressure: None,
 		distance: None,
 		tilt: None,
+		rotation: None,
 		buttons: 0,
 	};
 	for option in &args[4..] {
@@ -310,6 +311,7 @@ fn parse_pen(command: &str, args: &[&str]) -> Result<PenEvent> {
 			"pressure" => event.pressure = Some(parse_f64(command, value)?),
 			"distance" => event.distance = Some(parse_f64(command, value)?),
 			"buttons" => event.buttons = parse_u32(command, value)?,
+			"rotation" => event.rotation = Some(parse_f64(command, value)?),
 			"tilt" => {
 				let Some((x, y)) = value.split_once(',') else {
 					return Err(Error::Input(format!("{command}: expected tilt=<x>,<y>, got {value:?}")));
@@ -429,7 +431,7 @@ mod tests {
 	#[test]
 	fn parses_pen_events() {
 		assert_eq!(
-			parse("pen eraser contact 10 20.5 pressure=0.5 tilt=-3,4 buttons=5"),
+			parse("pen eraser contact 10 20.5 pressure=0.5 tilt=-3,4 rotation=270 buttons=5"),
 			InputEvent::Pen(PenEvent {
 				tool: PenTool::Eraser,
 				x: 10.0,
@@ -438,6 +440,7 @@ mod tests {
 				pressure: Some(0.5),
 				distance: None,
 				tilt: Some((-3.0, 4.0)),
+				rotation: Some(270.0),
 				buttons: 5,
 			})
 		);
@@ -451,6 +454,7 @@ mod tests {
 				pressure: None,
 				distance: Some(0.25),
 				tilt: None,
+				rotation: None,
 				buttons: 0,
 			})
 		);

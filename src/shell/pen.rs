@@ -65,7 +65,8 @@ fn tool_descriptor(tool: PenTool) -> TabletToolDescriptor {
 		hardware_id_wacom: 0,
 		capabilities: TabletToolCapabilities::PRESSURE
 			| TabletToolCapabilities::DISTANCE
-			| TabletToolCapabilities::TILT,
+			| TabletToolCapabilities::TILT
+			| TabletToolCapabilities::ROTATION,
 	}
 }
 
@@ -162,6 +163,9 @@ impl FerriscopeState {
 		if let Some((x, y)) = event.tilt {
 			axis = axis.tilt(x.clamp(-90.0, 90.0), y.clamp(-90.0, 90.0));
 		}
+		if let Some(degrees) = event.rotation.filter(|degrees| degrees.is_finite()) {
+			axis = axis.rotation(degrees.rem_euclid(360.0));
+		}
 		tool.axis(self, axis);
 		tool.motion(
 			self,
@@ -256,6 +260,7 @@ mod tests {
 			pressure,
 			distance,
 			tilt: None,
+			rotation: None,
 			buttons: 0,
 		}
 	}

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `PenEvent::rotation`: the stylus's rotation about its own axis (barrel roll), sent to apps as the `zwp_tablet_tool_v2` rotation axis; the tools now announce the rotation capability. The control socket's `pen` command takes `rotation=<degrees>`.
 - Add `CompositorHandles::mode` (`ModeSender`, `DisplayMode`): change the output's size and refresh rate while the compositor runs.
 - Add `CompositorHandles::cursor` (`CursorControl`) and `CompositorHandles::cursor_updates` (`CursorReceiver`, `CursorUpdate`): leave the cursor out of the frames and get its image, visibility and position, for an embedder that draws it itself. `CursorUpdate::Clip` gives the rectangle an app confines or locks the pointer to, and a position goes again when an app holds the pointer against motion input.
 - Add `CompositorHandles::pacing` (`PacingSender`, `FramePacing`): set the interval of the frame callbacks (within 5% of the refresh rate) and move their phase, to time the clients' frames to a remote display.
