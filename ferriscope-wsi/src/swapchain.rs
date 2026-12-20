@@ -9,7 +9,7 @@
 use ash::vk::{self, Handle as _};
 
 use crate::{
-	colour::{DRIVER_COLOUR_SPACE, colour_xy_to_u16, is_hdr_colour_space, nits_to_u16, nits_to_u16_dark, write_array},
+	colour::{colour_xy_to_u16, driver_colour_space, is_hdr_colour_space, nits_to_u16, nits_to_u16_dark, write_array},
 	config::{self, Flags},
 	dispatch::*,
 	state::{SwapchainData, get_device, get_instance, get_surface, get_swapchain, insert_swapchain, remove_swapchain},
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn create_swapchain(
 				},
 			)
 		});
-		info.image_color_space = DRIVER_COLOUR_SPACE;
+		info.image_color_space = driver_colour_space(surface.is_wayland(), create_info.image_color_space);
 		info.present_mode = vk::PresentModeKHR::MAILBOX;
 
 		let env = |name: &str| std::env::var(name).ok();
