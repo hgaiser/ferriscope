@@ -7,22 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-20
+
 ### Added
 
-- Add `CompositorHandles::second_screen` (`SecondScreen`) and `InputEvent::SecondScreenPointerMotion`: open a second output at the first's right edge, for a second screen of the session. Apps see a second monitor; an X11 window whose centre is on it, or a Wayland toplevel fullscreen on it, is drawn there instead of on the first output, into frames of its own (SDR, without the cursor). When it closes, its X11 windows move back onto the first output.
-- Add `PenEvent::rotation`: the stylus's rotation about its own axis (barrel roll), sent to apps as the `zwp_tablet_tool_v2` rotation axis; the tools now announce the rotation capability. The control socket's `pen` command takes `rotation=<degrees>`.
 - Add `CompositorHandles::mode` (`ModeSender`, `DisplayMode`): change the output's size and refresh rate while the compositor runs.
-- Add `CompositorHandles::cursor` (`CursorControl`) and `CompositorHandles::cursor_updates` (`CursorReceiver`, `CursorUpdate`): leave the cursor out of the frames and get its image, visibility and position, for an embedder that draws it itself. `CursorUpdate::Clip` gives the rectangle an app confines or locks the pointer to, and a position goes again when an app holds the pointer against motion input.
-- Add `CompositorHandles::pacing` (`PacingSender`, `FramePacing`): set the interval of the frame callbacks (within 5% of the refresh rate) and move their phase, to time the clients' frames to a remote display.
-- Add `CompositorHandles::focus` (`FocusReceiver`): learn when an app window takes the focus and when none has it, for example to cover a stream until the app's window is up.
-- Add `InputEvent::KeyboardLayout`: set the keyboard layout while the compositor runs, for a remote device that types with another layout. Steam's `GAMESCOPE_KEYBOARD_LAYOUT` still goes over it.
 - Add `CompositorHandles::clipboard` (`ClipboardSender`) and `CompositorHandles::copies` (`ClipboardReceiver`): put text or a PNG on the session's clipboard, and get what the session's apps copy.
-- Add `CompositorHandles::text_fields` (`TextFieldReceiver`, `TextFieldChange`, `TextField`) and `InputEvent::TextFieldReports`: learn when a native Wayland app's text field takes the keyboard focus (`zwp_text_input_v3`), with what it takes, and when no field has it any more, for an embedder that shows its own keyboard.
-- Add `CompositorConfig::display_luminance` (`DisplayLuminance`): the luminance of the display the frames are shown on, reported to apps as the target of the preferred HDR description (`target_luminance`, `target_max_cll`, `target_max_fall`, and frog's `preferred_metadata`). `InputEvent::DisplayLuminance` changes it while the compositor runs: apps get `preferred_changed`, `image_description_changed` and a new `preferred_metadata`.
+- Add `CompositorHandles::cursor` (`CursorControl`) and `CompositorHandles::cursor_updates` (`CursorReceiver`, `CursorUpdate`): leave the cursor out of the frames and get its image, position and the rectangle an app confines it to, for an embedder that draws it itself.
+- Add `CompositorHandles::pacing` (`PacingSender`, `FramePacing`): set the interval and phase of the frame callbacks, to time the clients' frames to a remote display.
+- Add `InputEvent::KeyboardLayout`: set the keyboard layout while the compositor runs. Steam's `GAMESCOPE_KEYBOARD_LAYOUT` still goes over it.
+- Add `CompositorHandles::focus` (`FocusReceiver`): learn when an app window takes the focus and when none has it.
+- Add `CompositorHandles::text_fields` (`TextFieldReceiver`) and `InputEvent::TextFieldReports`: learn when a native Wayland app's text field takes the keyboard focus (`zwp_text_input_v3`), for an embedder that shows its own keyboard.
+- Add `CompositorConfig::display_luminance` (`DisplayLuminance`) and `InputEvent::DisplayLuminance`: report the luminance of the viewer's display to apps as the target of the preferred HDR description, and change it during a session.
+- Add `PenEvent::rotation`: pass the pen's barrel roll to apps as the tablet rotation axis.
+- Add `CompositorHandles::second_screen` (`SecondScreen`) and `InputEvent::SecondScreenPointerMotion`: open a second output beside the first. The windows an app puts on it are drawn into frames of their own.
 
 ### Fixed
 
 - Share the clipboard between X11 and Wayland apps: a copy in one can be pasted in the other.
+- Deliver frames while no window or overlay exists, so a consumer does not time out before the app opens its first window. (#5, @brongan)
+- Show games under Wine's Wayland driver with correct colours and HDR: the WSI layer keeps the pass-through colour space on native Wayland surfaces. (#7, @Gunnm92)
+- Free the video memory of destroyed client buffers while a fullscreen game is passed through. (#8, @dylandhall)
 
 ## [v0.5.1] - 2026-12-07
 

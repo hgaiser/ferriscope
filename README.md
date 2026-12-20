@@ -157,6 +157,11 @@ cargo run -p ferriscope -- --width 1280 --height 720 --xwayland -- vkcube
 | Colour / HDR metadata | `colour_meta` |
 | Colour management protocols (`wp_color_management_v1`, frog) | `colour_management` |
 | HDR content classification (swapchain + protocols) | `hdr` |
+| Output mode changes while running | `shell::mode` |
+| Clipboard, and the X11 / Wayland clipboard bridge | `shell::clipboard` |
+| Cursor apart from the frames, for an embedder that draws it | `shell::cursor_export` |
+| Apps' focused text field (`zwp_text_input_v3`) | `text_field` |
+| Second output for a second screen | `shell::second_output` |
 
 ## Copyright
 Gamescope's copyright (Valve Corporation and contributors)
