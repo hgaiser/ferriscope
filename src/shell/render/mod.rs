@@ -168,6 +168,10 @@ impl FerriscopeState {
 		let Some(candidate) = self.passthrough_candidate() else {
 			return Ok(None);
 		};
+		// Compositing does this when it starts recording; passthrough records nothing.
+		self.renderer
+			.cleanup()
+			.map_err(|e| Error::Render(format!("clean up: {e:?}")))?;
 		// First, as for a composite: it settles the output encoding.
 		let info = self.frame_info(now);
 		// A borrowed buffer occupies a pool slot like a composited one, so the
