@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscope"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "bitflags",
  "clap",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscope-wsi"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "ash",
  "libc",

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.6.2] - 2026-12-24
+
 ### Fixed
 
 - Draw a window that has its own shadow (GTK apps such as Lutris) at the corner of the output, without a black edge at the left and top and without cutting off its right and bottom.
