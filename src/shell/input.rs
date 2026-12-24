@@ -35,19 +35,12 @@ use crate::shell::geometry::window_wl_surface;
 /// frame the `MotionEvent` uses.
 pub(in crate::shell) type PointerFocus = Option<(WlSurface, Point<f64, Logical>)>;
 
-/// Continuous `wl_pointer.axis` units per wheel notch.
+/// Continuous `wl_pointer.axis` units per wheel notch, next to its 120 `axis_value120`.
 ///
-/// A `PointerAxis` carries whole detents (see `seat.rs`); this expands one to the
-/// continuous value a client reads from `wl_pointer.axis`. gamescope emits
-/// exactly one continuous unit per detent: every input path normalizes to
-/// notches and `wlserver_mousewheel` passes that straight to
-/// `wlr_seat_pointer_notify_axis` with `source = WHEEL`, while the discrete step
-/// is notches × `WLR_POINTER_AXIS_DISCRETE_STEP` = notches × 120
-/// (`wlserver.cpp:3131-3138`; libinput `v120 / 120`, nested Wayland
-/// `nValue120 / 120`, EIS `discrete / 120`, IME `wheel / 120`, SDL wheel
-/// clicks). The `axis_value120` step is therefore `120` per notch; both values
-/// scale together, so continuous units per notch is `1.0`.
-pub(in crate::shell) const AXIS_UNITS_PER_NOTCH: f64 = 1.0;
+/// The desktop compositors send libinput's 15 (degrees), and clients that do not use the discrete
+/// step, such as a nested KWin, count on it. gamescope sends 1. Games do not see the difference:
+/// Xwayland, Wine and SDL use the discrete step.
+pub(in crate::shell) const AXIS_UNITS_PER_NOTCH: f64 = 15.0;
 
 impl FerriscopeState {
 	/// Resolve the pointer focus under an output-space point.
@@ -432,18 +425,15 @@ impl FerriscopeState {
 				// (positive = right / down; the host adapter already flipped
 				// Moonlight's positive-up vertical). It is expanded to the
 				// continuous value at `AXIS_UNITS_PER_NOTCH` per notch and to the
-				// discrete step `axis_value120` (`120` per notch). This is
-				// gamescope's exact mapping: one continuous unit and 120
-				// `axis_value120` per detent (`wlserver.cpp:3131-3138`). Unlike
-				// the pointer cursor, scroll is not scaled by the
-				// output-fill transform: it is a device-level delta (gamescope passes
-				// the value through unchanged).
+				// discrete step `axis_value120` (`120` per notch). There is no
+				// `axis_stop`: that ends a finger's scroll, not a wheel's. Unlike the
+				// pointer cursor, scroll is not scaled by the output-fill transform: it
+				// is a device-level delta (gamescope passes the value through unchanged).
 				let axis = if horizontal { Axis::Horizontal } else { Axis::Vertical };
 				let frame = AxisFrame::new(InputTime::now())
 					.source(AxisSource::Wheel)
 					.value(axis, value * AXIS_UNITS_PER_NOTCH)
-					.v120(axis, (value * 120.0).round() as i32)
-					.stop(axis);
+					.v120(axis, (value * 120.0).round() as i32);
 				if let Some(pointer) = self.seat.get_pointer() {
 					pointer.axis(self, frame);
 					pointer.frame(self);

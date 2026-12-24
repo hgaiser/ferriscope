@@ -4,7 +4,7 @@
 //! `wl_pointer`; the test first seeds pointer focus with `motion-abs` (a
 //! `wl_pointer.axis` only reaches a focused surface), then sends `axis v` /
 //! `axis h` lines over the control socket and asserts the client sees
-//! `wl_pointer.axis`, the wheel source, the discrete step and `axis_stop`.
+//! `wl_pointer.axis`, the wheel source and the discrete step, and no `axis_stop`.
 //!
 //! It is `#[ignore]`d: it needs a render node. Run it alone:
 //!
@@ -30,9 +30,8 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 /// One wheel notch up and one notch right reach the client as `wl_pointer.axis`.
 ///
 /// The seat carries notches with the Wayland sign convention; the injector
-/// expands a notch to `1` continuous unit and `120` `axis_value120`, matching
-/// gamescope. The
-/// client binds `wl_seat` v5, so smithay folds the v120 into `axis_discrete`
+/// expands a notch to `15` continuous units and `120` `axis_value120`, as the
+/// desktop compositors do. The client binds `wl_seat` v5, so smithay folds the v120 into `axis_discrete`
 /// (`120` per step), which is what this asserts.
 #[test]
 #[ignore = "requires GPU; native Wayland client for scroll axis"]
@@ -60,8 +59,8 @@ fn scroll_reaches_wayland_client() {
 	let (axis, value) = *log.pointer_axis.last().expect("vertical axis event");
 	assert_eq!(axis, Axis::VerticalScroll, "wrong axis for `axis v`");
 	assert!(
-		(value - (-1.0)).abs() < 1e-6,
-		"continuous vertical value was {value}, expected -1 (1 unit per notch, gamescope parity)"
+		(value - (-15.0)).abs() < 1e-6,
+		"continuous vertical value was {value}, expected -15"
 	);
 	assert!(
 		log.pointer_axis_source.contains(&AxisSource::Wheel),
@@ -69,8 +68,9 @@ fn scroll_reaches_wayland_client() {
 		log.pointer_axis_source
 	);
 	assert!(
-		log.pointer_axis_stop.contains(&Axis::VerticalScroll),
-		"no axis_stop for the vertical axis"
+		log.pointer_axis_stop.is_empty(),
+		"axis_stop for a wheel: {:?}",
+		log.pointer_axis_stop
 	);
 	// A v5 pointer gets `axis_discrete`; a v8+ pointer gets `axis_value120`.
 	assert!(
@@ -92,12 +92,13 @@ fn scroll_reaches_wayland_client() {
 	let (axis, value) = *log.pointer_axis.last().expect("horizontal axis event");
 	assert_eq!(axis, Axis::HorizontalScroll, "wrong axis for `axis h`");
 	assert!(
-		(value - 1.0).abs() < 1e-6,
-		"continuous horizontal value was {value}, expected 1"
+		(value - 15.0).abs() < 1e-6,
+		"continuous horizontal value was {value}, expected 15"
 	);
 	assert!(
-		log.pointer_axis_stop.contains(&Axis::HorizontalScroll),
-		"no axis_stop for the horizontal axis"
+		log.pointer_axis_stop.is_empty(),
+		"axis_stop for a wheel: {:?}",
+		log.pointer_axis_stop
 	);
 
 	started.client.shutdown();
