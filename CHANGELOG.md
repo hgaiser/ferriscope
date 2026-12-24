@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.6.3] - 2026-12-24
+
 ### Fixed
 
 - Work around an NVIDIA driver bug that crashed an app with more than one Vulkan instance when one of them was destroyed. The EA app closed that way as soon as it showed a notification.
