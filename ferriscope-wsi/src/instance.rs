@@ -16,8 +16,9 @@ use wayland_client::{
 use crate::{
 	config,
 	dispatch::*,
+	nvidia,
 	proto::ferriscope_swapchain_factory_v1::FerriscopeSwapchainFactoryV1,
-	state::{AppInfo, Caps, InstanceData, Wayland, WaylandState, insert_instance, remove_instance},
+	state::{AppInfo, Caps, InstanceData, Wayland, WaylandState, has_instances, insert_instance, remove_instance},
 };
 
 /// The socket `WAYLAND_DISPLAY` names, resolved against `XDG_RUNTIME_DIR` like
@@ -239,7 +240,17 @@ pub unsafe extern "C" fn destroy_instance(instance: VkInstance, p_allocator: *co
 	unsafe {
 		crate::log_debug!("vkDestroyInstance");
 		if let Some(data) = remove_instance(instance_key_of(instance)) {
+			// Made before the driver clears its table and used right after, so
+			// other threads can hit the empty table only for an instant.
+			let spare = data
+				.wayland
+				.as_ref()
+				.filter(|_| has_instances())
+				.and_then(|wayland| Some((wayland, nvidia::Spare::new()?)));
 			(data.dispatch.destroy_instance)(instance, p_allocator);
+			if let Some((wayland, spare)) = spare {
+				spare.fill_wayland_table(wayland.connection.backend().display_ptr().cast());
+			}
 		}
 	}
 }

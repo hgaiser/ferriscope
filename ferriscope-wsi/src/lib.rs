@@ -35,6 +35,7 @@ mod device;
 mod dispatch;
 mod instance;
 mod log;
+mod nvidia;
 mod state;
 mod surface;
 mod swapchain;

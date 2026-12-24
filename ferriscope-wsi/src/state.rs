@@ -533,6 +533,15 @@ handle_map!(
 	remove_instance,
 	get_instance
 );
+
+/// Whether any instance is alive.
+pub fn has_instances() -> bool {
+	!instance_map()
+		.read()
+		.unwrap_or_else(|poisoned| poisoned.into_inner())
+		.is_empty()
+}
+
 handle_map!(
 	device_map,
 	DeviceKey,
