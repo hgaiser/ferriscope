@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.6.1] - 2026-12-24
+
 ### Fixed
 
-- Scroll at a normal speed in apps that do not use the wheel's discrete step, such as those in a nested KDE Plasma session: a notch is now 15 units of `wl_pointer.axis`, as in the desktop compositors, not 1. The wheel also no longer sends `axis_stop`, which is for a finger's scroll. (hgaiser/moonshine#307)
+- Scroll at a normal speed in a nested KDE Plasma session, and in other apps that do not use the wheel's discrete step: a notch is now 15 `wl_pointer.axis` units, as in the desktop compositors. (hgaiser/moonshine#307)
 
 ## [v0.6.0] - 2026-12-20
 
