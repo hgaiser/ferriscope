@@ -5,7 +5,10 @@ use smithay::{
 	desktop::Window,
 	reexports::wayland_server::protocol::wl_surface::WlSurface,
 	utils::{Logical, Point, Rectangle, Size},
-	wayland::compositor::{get_parent, with_states},
+	wayland::{
+		compositor::{get_parent, with_states},
+		shell::xdg::SurfaceCachedState,
+	},
 };
 
 use crate::scaling::OutputFill;
@@ -71,17 +74,12 @@ impl FerriscopeState {
 		Rectangle::from_size(Size::from((self.config.width as i32, self.config.height as i32)))
 	}
 
-	/// The scene origin a window's surface tree is mapped at.
+	/// The scene position of a window's surface.
 	///
-	/// The client's own requested geometry origin (X11 `last_configure().loc`,
-	/// Wayland `geometry().loc`), not a fixed `(0, 0)`: a Wayland toplevel may
-	/// place itself away from the output origin after a `xdg_surface.set_window_geometry`,
-	/// and pinning it at `(0, 0)` would leave the surface, its input region and
-	/// its subsurfaces at a different origin than the compositor maps the
-	/// element at. X11 windows already carry their configure origin through
-	/// [`Self::place_x11_window`]; this makes the Wayland map paths agree.
-	pub(in crate::shell) fn window_map_origin(window: &Window) -> Point<i32, Logical> {
-		window.geometry().loc
+	/// A window's place in the space is its geometry's corner. A client that
+	/// draws its own shadow (GTK) has its surface start left of and above that.
+	pub(in crate::shell) fn surface_origin(&self, window: &Window) -> Option<Point<i32, Logical>> {
+		Some(self.space.element_location(window)? - window.geometry().loc)
 	}
 
 	/// The committed content size of the role holder, in logical pixels.
@@ -91,7 +89,23 @@ impl FerriscopeState {
 	/// surface, so the window geometry is not a reliable content size. Falls
 	/// back to the window geometry before the first buffer is committed.
 	pub(in crate::shell) fn role_source_size(&self) -> Option<Size<i32, Logical>> {
-		self.window_source_size(self.focus.fullscreen()?)
+		self.window_content_size(self.focus.fullscreen()?)
+	}
+
+	/// The size of `window` without its shadow: the geometry a Wayland window
+	/// set, else its [`Self::window_source_size`].
+	fn window_content_size(&self, window: &Window) -> Option<Size<i32, Logical>> {
+		let has_geometry = window.toplevel().is_some_and(|toplevel| {
+			with_states(toplevel.wl_surface(), |states| {
+				let mut state = states.cached_state.get::<SurfaceCachedState>();
+				state.current().geometry.is_some()
+			})
+		});
+		if has_geometry {
+			Some(window.geometry().size)
+		} else {
+			self.window_source_size(window)
+		}
 	}
 
 	/// The committed content size of `window`, in logical pixels.
@@ -126,7 +140,7 @@ impl FerriscopeState {
 		OutputFill::for_source(self.output_rect().size, self.role_source_size()?)
 	}
 
-	/// The role holder's top-left in scene coordinates.
+	/// The corner of the role holder's geometry in scene coordinates.
 	pub(in crate::shell) fn role_origin(&self) -> Point<f64, Logical> {
 		self.focus
 			.fullscreen()
@@ -187,10 +201,10 @@ impl FerriscopeState {
 			.cloned()
 	}
 
-	/// The output-space origin of the window `surface` belongs to.
+	/// The scene position of the surface of the window `surface` belongs to.
 	pub(in crate::shell) fn window_origin_for_surface(&self, surface: &WlSurface) -> Option<Point<f64, Logical>> {
 		let window = self.window_for_wl_surface(surface)?;
-		self.space.element_location(&window).map(|location| location.to_f64())
+		self.surface_origin(&window).map(|origin| origin.to_f64())
 	}
 
 	/// The output-space centre of the window `surface` belongs to.
@@ -240,7 +254,7 @@ impl FerriscopeState {
 				.unwrap_or_default(),
 		};
 		let size = self
-			.window_source_size(window)
+			.window_content_size(window)
 			.unwrap_or_else(|| window.geometry().size);
 		(
 			location.x,

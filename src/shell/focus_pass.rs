@@ -232,14 +232,14 @@ impl FerriscopeState {
 		)
 	}
 
-	/// The scene origin of a tracked window: the X11 geometry from the cache, a
-	/// Wayland toplevel's own geometry origin.
+	/// The place of a tracked window's geometry in the scene: from the cache for
+	/// X11. A Wayland toplevel has no say in its place, so the output's corner.
 	fn window_location(&self, id: WindowId) -> Option<Point<i32, Logical>> {
 		let managed = self.windows.get(id)?;
 		Some(if managed.window.x11_surface().is_some() {
 			Point::from((managed.meta.geometry.x, managed.meta.geometry.y))
 		} else {
-			Self::window_map_origin(&managed.window)
+			Point::default()
 		})
 	}
 

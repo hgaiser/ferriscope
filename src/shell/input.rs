@@ -113,7 +113,7 @@ impl FerriscopeState {
 			_ => None,
 		};
 		let role_hit = match (role, role_scene) {
-			(Some(role_window), Some(scene)) => self.space.element_location(role_window).and_then(|location| {
+			(Some(role_window), Some(scene)) => self.surface_origin(role_window).and_then(|location| {
 				self.window_surface_under(role_window, scene - location.to_f64())
 					.map(|(surface, p)| (surface, (p + location).to_f64()))
 			}),
@@ -153,12 +153,11 @@ impl FerriscopeState {
 		pos: Point<f64, Logical>,
 	) -> Option<(&Window, Point<i32, Logical>)> {
 		for window in self.space.elements().rev() {
-			let Some(location) = self.space.element_location(window) else {
+			let (Some(location), Some(render_location)) =
+				(self.space.element_location(window), self.surface_origin(window))
+			else {
 				continue;
 			};
-			// `element_under` offsets by the element's render location, which
-			// accounts for the window's own geometry origin.
-			let render_location = location - window.geometry().loc;
 			if self.content_overrides.presented(window).is_some() {
 				// See `window_surface_under`: hit by the window's geometry.
 				if Rectangle::new(location, window.geometry().size).to_f64().contains(pos) {

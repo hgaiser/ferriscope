@@ -10,6 +10,7 @@
 
 use std::{
 	os::fd::{AsFd, OwnedFd},
+	os::unix::fs::FileExt as _,
 	os::unix::net::{UnixListener, UnixStream},
 	path::{Path, PathBuf},
 	sync::{
@@ -202,6 +203,9 @@ pub struct ClientOptions {
 	/// Commit a buffer of this size instead of the configured output size, so
 	/// the output-fill scaling can be exercised with a smaller surface.
 	pub buffer_size: Option<(i32, i32)>,
+	/// Commit the window with a transparent shadow of this many pixels at the
+	/// left and top, outside its window geometry, as GTK does.
+	pub shadow: Option<(i32, i32)>,
 }
 
 /// A command the test sends to the client thread.
@@ -288,6 +292,9 @@ pub enum CommandKind {
 	},
 	/// Disable the text input, as a text field that lets the focus go does.
 	DisableTextInput,
+	/// Commit the window again without its [`ClientOptions::shadow`], as GTK does once it is
+	/// fullscreen.
+	DropShadow,
 }
 
 /// A mapped layer surface and the objects that keep it alive.
@@ -382,6 +389,8 @@ struct App {
 	// When set, toplevels commit this buffer size instead of the configured
 	// output size (output-fill scaling tests).
 	buffer_size: Option<(i32, i32)>,
+	/// See [`ClientOptions::shadow`].
+	shadow: Option<(i32, i32)>,
 }
 
 impl App {
@@ -428,6 +437,34 @@ impl App {
 			_pool: pool,
 			buffer,
 		}
+	}
+
+	/// A window's buffer: `size` of [`WINDOW_COLOR`] behind a black `shadow` at the left and top.
+	fn create_window_buffer(&self, qh: &QueueHandle<Self>, size: (i32, i32), shadow: (i32, i32)) -> ShmBuffer {
+		let (width, height) = (size.0 + shadow.0, size.1 + shadow.1);
+		let shm = self.create_shm_buffer(qh, width, height, WINDOW_COLOR);
+		let black = 0xff00_0000u32.to_le_bytes();
+		let file = std::fs::File::from(shm._fd.try_clone().expect("duplicate the buffer's file"));
+		for y in 0..height {
+			let columns = if y < shadow.1 { width } else { shadow.0 };
+			file.write_all_at(&black.repeat(columns as usize), (y * width * 4) as u64)
+				.expect("write the shadow");
+		}
+		shm
+	}
+
+	/// Commit the window without its shadow, at the same size.
+	fn drop_shadow(&mut self, queue: &mut wayland_client::EventQueue<Self>, qh: &QueueHandle<Self>) {
+		let size = self.log.lock().expect("log lock").configure_size;
+		let shm = self.create_window_buffer(qh, size, (0, 0));
+		if let Some(parent) = self.parent.as_mut() {
+			parent.xdg_surface.set_window_geometry(0, 0, size.0, size.1);
+			parent.surface.attach(Some(&shm.buffer), 0, 0);
+			parent.surface.damage(0, 0, size.0, size.1);
+			parent.surface.commit();
+			parent.shm = shm;
+		}
+		let _ = queue.roundtrip(self);
 	}
 
 	/// Create, map and (once mapped) focus a toplevel, keyed by `target`.
@@ -479,9 +516,13 @@ impl App {
 				}
 			},
 		};
-		let shm = self.create_shm_buffer(qh, width, height, WINDOW_COLOR);
+		let shadow = self.shadow.filter(|_| target == Target::Parent).unwrap_or_default();
+		let shm = self.create_window_buffer(qh, (width, height), shadow);
+		if shadow != (0, 0) {
+			xdg_surface.set_window_geometry(shadow.0, shadow.1, width, height);
+		}
 		surface.attach(Some(&shm.buffer), 0, 0);
-		surface.damage(0, 0, width, height);
+		surface.damage(0, 0, width + shadow.0, height + shadow.1);
 		surface.commit();
 		// Let the server map the window and move focus; the test asserts on
 		// the resulting events, never on this round trip itself.
@@ -762,6 +803,7 @@ impl App {
 				}
 				text_input.commit();
 			},
+			CommandKind::DropShadow => self.drop_shadow(queue, qh),
 			CommandKind::DisableTextInput => {
 				if let Some(text_input) = &self.text_input {
 					text_input.disable();
@@ -1371,6 +1413,7 @@ fn run_inner(
 			_cursor_surface: None,
 			_cursor_shm: None,
 			buffer_size: options.buffer_size,
+			shadow: options.shadow,
 		})
 	};
 	let mut app = bind(&qh).map_err(|e| format!("bind globals: {e}"))?;

@@ -226,9 +226,8 @@ impl FerriscopeState {
 
 		let output = self.output_rect();
 		let at_origin = self
-			.space
-			.element_location(window)
-			.is_some_and(|location| location - window.geometry().loc == (0, 0).into());
+			.surface_origin(window)
+			.is_some_and(|origin| origin == (0, 0).into());
 		conditions.full_output =
 			at_origin && self.space.element_bbox(window) == Some(output) && self.output_fill().is_none();
 

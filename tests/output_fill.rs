@@ -258,6 +258,72 @@ fn smaller_surface_is_scaled_to_fill_the_output() {
 	assert!(started.guard.stop(), "compositor stopped cleanly");
 }
 
+/// A window that draws its own shadow (GTK) fills the output without it: the
+/// shadow is outside the output, and stays out of the way when the window drops
+/// it because it is fullscreen.
+#[test]
+#[ignore = "requires GPU"]
+fn a_window_with_a_shadow_fills_the_output() {
+	assert_fills_without_shadow(None);
+}
+
+/// The same for a window smaller than the output, which is scaled up to it.
+#[test]
+#[ignore = "requires GPU"]
+fn a_smaller_window_with_a_shadow_fills_the_output() {
+	assert_fills_without_shadow(Some(SURFACE));
+}
+
+/// Check the picture and the pointer with a shadow, then without. The window
+/// has the output's size once it drops the shadow.
+fn assert_fills_without_shadow(buffer_size: Option<(i32, i32)>) {
+	const SHADOW: (i32, i32) = (26, 23);
+	let record_dir = unique_record_dir();
+	let options = ClientOptions {
+		shadow: Some(SHADOW),
+		buffer_size,
+		..Default::default()
+	};
+	let mut started = support::start_with_record(options, Some(record_dir.clone()), Some(RECORD_LIMIT));
+
+	for (shadow, point) in [(SHADOW, (200.0, 100.0)), ((0, 0), (100.0, 200.0))] {
+		if shadow == (0, 0) {
+			assert!(started.client.command(CommandKind::DropShadow));
+			// Judge a frame made after the change only.
+			let seen = latest_sequence(&record_dir);
+			let deadline = Instant::now() + CURSOR_TIMEOUT;
+			while latest_sequence(&record_dir) <= seen && Instant::now() < deadline {
+				thread::sleep(POLL_SLICE);
+			}
+		}
+		let filled = wait_for_fill_frame(&record_dir, Duration::from_secs(10)).is_some();
+		support::send_line(&mut started.control, &format!("motion-abs {} {}\n", point.0, point.1));
+		let scale = match buffer_size {
+			Some((width, _)) if shadow != (0, 0) => f64::from(width) / WIDTH as f64,
+			_ => 1.0,
+		};
+		let expected = (
+			point.0 * scale + f64::from(shadow.0),
+			point.1 * scale + f64::from(shadow.1),
+		);
+		let reached = support::wait_log(&started.client, Duration::from_secs(5), |log| {
+			log.pointer_motion
+				.last()
+				.is_some_and(|&(x, y)| (x - expected.0).abs() <= 1.0 && (y - expected.1).abs() <= 1.0)
+		});
+		assert!(
+			filled && reached,
+			"shadow {shadow:?}: fills the output: {filled}, pointer at {expected:?}: {reached} ({:?}); frames in {}",
+			started.client.snapshot().pointer_motion.last(),
+			record_dir.display()
+		);
+	}
+
+	started.client.shutdown();
+	assert!(started.guard.stop(), "compositor stopped cleanly");
+	let _ = std::fs::remove_dir_all(&record_dir);
+}
+
 /// A parentless toplevel mapped after a **scaled** role holder takes the role,
 /// as gamescope's comparator does (`steamcompmgr.cpp:4090`: a native Wayland
 /// window wins every tie). A Wayland launcher that starts a Wayland game must
@@ -801,6 +867,7 @@ fn scaled_role_keeps_pointer_focus_over_a_shifted_peer() {
 	let options = ClientOptions {
 		with_child: true,
 		buffer_size: Some(SURFACE),
+		..Default::default()
 	};
 	let mut started = support::start(options);
 

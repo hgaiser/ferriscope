@@ -589,11 +589,10 @@ impl FerriscopeState {
 		};
 		let mut elements = Vec::new();
 		for window in self.space.elements().rev() {
-			let Some(location) = self.space.element_location(window) else {
+			let Some(origin) = self.surface_origin(window) else {
 				continue;
 			};
-			let render_location =
-				(location - window.geometry().loc - output_geo.loc).to_physical_precise_round(Scale::from(1.0));
+			let render_location = (origin - output_geo.loc).to_physical_precise_round(Scale::from(1.0));
 			if let Some(surface) = self.content_overrides.presented(window) {
 				elements.extend(
 					render_elements_from_surface_tree::<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>(
