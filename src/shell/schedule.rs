@@ -402,6 +402,27 @@ impl FerriscopeState {
 	pub(in crate::shell) fn service(&mut self) {
 		let now = Instant::now();
 		self.check_cursor_suspension(now);
+		self.deliver_if_due(now);
+
+		if let Some(max) = self.stop_after_frames
+			&& self.scheduler.frames_delivered() >= max
+		{
+			tracing::info!("reached frame limit ({max}), stopping");
+			self.request_stop();
+		}
+
+		let slot_free = self.slot_free();
+		let scene = self.scene_signature();
+		let now = Instant::now();
+		let mut deadline = self.scheduler.next_deadline(scene, slot_free, now);
+		if let Some(hide_at) = self.cursor_suspension.deadline(now) {
+			deadline = deadline.min(hide_at);
+		}
+		self.arm_timer(deadline);
+	}
+
+	/// Render the scene and hand it to the sink, if a frame is due.
+	fn deliver_if_due(&mut self, now: Instant) {
 		let slot_free = self.slot_free();
 		let scene = self.scene_signature();
 
@@ -442,22 +463,6 @@ impl FerriscopeState {
 				},
 			}
 		}
-
-		if let Some(max) = self.stop_after_frames
-			&& self.scheduler.frames_delivered() >= max
-		{
-			tracing::info!("reached frame limit ({max}), stopping");
-			self.request_stop();
-		}
-
-		let slot_free = self.slot_free();
-		let scene = self.scene_signature();
-		let now = Instant::now();
-		let mut deadline = self.scheduler.next_deadline(scene, slot_free, now);
-		if let Some(hide_at) = self.cursor_suspension.deadline(now) {
-			deadline = deadline.min(hide_at);
-		}
-		self.arm_timer(deadline);
 	}
 
 	/// Make the single timer fire no later than `deadline`.
@@ -517,6 +522,9 @@ impl FerriscopeState {
 		// The callback tick emulates a vblank at the session rate, which is
 		// what releases FIFO barriers: independent of delivery, so a hidden
 		// window or a stalled consumer does not hold a client.
+		// A commit from this same dispatch goes out first: the one that waits
+		// behind it would replace it before any frame showed it.
+		self.deliver_if_due(Instant::now());
 		self.release_fifo_barriers(&ticked);
 		// Windows that are not drawn get their presentation feedback from the
 		// same vblank; drawn ones get it at delivery.
