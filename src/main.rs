@@ -25,6 +25,10 @@ struct Cli {
 	#[arg(long, default_value_t = 60.0)]
 	rate: f64,
 
+	/// How large Wayland windows draw their content, from 1.0 to 5.0; the output keeps its size.
+	#[arg(long, default_value_t = 1.0)]
+	scale: f64,
+
 	/// DRM render node used for offscreen rendering.
 	#[arg(long, default_value = "/dev/dri/renderD128")]
 	render_node: PathBuf,
@@ -133,6 +137,7 @@ fn main() -> ferriscope::Result<()> {
 		width: cli.width,
 		height: cli.height,
 		rate: cli.rate,
+		scale: cli.scale,
 		render_node: cli.render_node,
 		// One compositor per process: it may own its instance.
 		vulkan_instance: None,

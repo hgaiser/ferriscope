@@ -123,7 +123,7 @@ render_elements! {
 	ScaledSpace=RelocateRenderElement<RescaleRenderElement<SpaceRenderElements<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>>>,
 	ScaledOverlay=SdrOnHdr<RelocateRenderElement<RescaleRenderElement<Wrap<WaylandSurfaceRenderElement<VulkanRenderer>>>>>,
 	Layer=SdrOnHdr<Wrap<WaylandSurfaceRenderElement<VulkanRenderer>>>,
-	Cursor=SdrOnHdr<WaylandSurfaceRenderElement<VulkanRenderer>>,
+	Cursor=SdrOnHdr<RescaleRenderElement<WaylandSurfaceRenderElement<VulkanRenderer>>>,
 }
 
 /// The frame's render elements, front to back.

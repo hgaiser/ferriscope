@@ -158,8 +158,9 @@ impl FerriscopeState {
 		surface.with_pending_state(|state| {
 			state.states.set(xdg_toplevel::State::Fullscreen);
 			state.states.set(xdg_toplevel::State::Activated);
-			state.size = Some(self.output_rect().size);
+			state.size = Some(self.toplevel_size());
 		});
+		Self::set_surface_scale(surface.wl_surface(), self.wayland_scale());
 		surface.send_configure();
 	}
 

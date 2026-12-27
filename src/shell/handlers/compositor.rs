@@ -12,6 +12,7 @@ use smithay::{
 			CompositorClientState, CompositorHandler, CompositorState, add_pre_commit_hook, is_sync_subsurface,
 		},
 		dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+		fractional_scale::FractionalScaleHandler,
 		output::OutputHandler,
 		shm::{ShmHandler, ShmState},
 	},
@@ -110,3 +111,19 @@ impl DmabufHandler for FerriscopeState {
 }
 
 impl OutputHandler for FerriscopeState {}
+
+impl FractionalScaleHandler for FerriscopeState {
+	fn new_fractional_scale(&mut self, surface: WlSurface) {
+		Self::set_surface_scale(&surface, self.wayland_scale());
+		// The first configure went out when the toplevel was made, before the client asked for
+		// its scale. KWin applies a new scale only at a configure.
+		if let Some(toplevel) = self
+			.xdg_shell_state
+			.toplevel_surfaces()
+			.iter()
+			.find(|toplevel| *toplevel.wl_surface() == surface)
+		{
+			toplevel.send_configure();
+		}
+	}
+}

@@ -166,10 +166,11 @@ impl<S> CursorState<S> {
 	/// cursor is not visible.
 	///
 	/// Subtracting the hotspot turns the pointer position into the image origin;
-	/// the value is in output logical coordinates, like [`Cursor::location`].
-	pub fn image_location(&self, location: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
+	/// the value is in output logical coordinates, like [`Cursor::location`]. The hotspot is in
+	/// the client's pixels, which are `scale` output pixels.
+	pub fn image_location(&self, location: Point<f64, Logical>, scale: f64) -> Option<Point<f64, Logical>> {
 		let image = self.image.as_ref()?;
-		Some(location - image.hotspot.to_f64())
+		Some(location - image.hotspot.to_f64().upscale(scale))
 	}
 }
 
@@ -263,7 +264,7 @@ mod tests {
 		let state = state();
 		assert!(state.image().is_none());
 		assert!(state.image().is_none());
-		assert_eq!(state.image_location(Point::from((10.0, 20.0))), None);
+		assert_eq!(state.image_location(Point::from((10.0, 20.0)), 1.0), None);
 	}
 
 	#[test]
@@ -279,7 +280,7 @@ mod tests {
 		let mut state = state();
 		state.set_image(Some(image((4, 6))));
 		assert_eq!(
-			state.image_location(Point::from((100.0, 50.0))),
+			state.image_location(Point::from((100.0, 50.0)), 1.0),
 			Some(Point::from((96.0, 44.0)))
 		);
 	}
@@ -291,7 +292,7 @@ mod tests {
 		state.set_image(Some(image((2, 3))));
 		assert_eq!(state.image().expect("image").hotspot, Point::from((2, 3)));
 		assert_eq!(
-			state.image_location(Point::from((10.0, 10.0))),
+			state.image_location(Point::from((10.0, 10.0)), 1.0),
 			Some(Point::from((8.0, 7.0)))
 		);
 	}
@@ -314,7 +315,7 @@ mod tests {
 		state.set_image(Some(image((1, 1))));
 		assert!(state.image().is_some());
 		assert_eq!(
-			state.image_location(Point::from((10.0, 10.0))),
+			state.image_location(Point::from((10.0, 10.0)), 1.0),
 			Some(Point::from((9.0, 9.0)))
 		);
 	}
