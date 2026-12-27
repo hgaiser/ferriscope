@@ -169,7 +169,17 @@ impl FerriscopeState {
 	/// through `map_toplevel`), so `should_fill_output` holds by construction and
 	/// the (X11-round-tripping) Steam classification is not needed here.
 	pub(in crate::shell) fn output_fill(&self) -> Option<OutputFill> {
-		OutputFill::for_source(self.output_rect().size, self.role_source_size()?)
+		let source = self.role_source_size()?;
+		let scale = self.wayland_scale();
+		// A scaled toplevel drew the output's pixels, but its logical size is rounded: a fit would
+		// resample it by a fraction of a pixel.
+		if scale != 1.0 && source == self.toplevel_size() {
+			return Some(OutputFill {
+				scale,
+				offset: (0.0, 0.0),
+			});
+		}
+		OutputFill::for_source(self.output_rect().size, source)
 	}
 
 	/// The corner of the role holder's geometry in scene coordinates.
