@@ -25,6 +25,15 @@ pub struct CompositorConfig {
 	pub height: u32,
 	/// Session refresh rate, in Hz.
 	pub rate: f64,
+	/// How large Wayland windows draw their content, from 1.0 (the default) to 5.0; other values
+	/// count as 1.0.
+	///
+	/// The output keeps its size. With 1.5, Wayland toplevels are configured to the output size
+	/// divided by 1.5 and told to draw at 1.5 (`wp_fractional_scale_v1`), so their text and
+	/// controls are larger and stay sharp. A client that does not know the protocol is enlarged.
+	/// X11 windows are not scaled, and neither are dialogs over the fullscreen window. It is meant
+	/// for a nested desktop, which is a single window: KWin takes its scale only from its host.
+	pub scale: f64,
 	/// DRM render node used for offscreen rendering.
 	pub render_node: PathBuf,
 	/// Vulkan instance to render with; `None` creates one for this run.
@@ -115,6 +124,7 @@ impl Default for CompositorConfig {
 			width: 1920,
 			height: 1080,
 			rate: 60.0,
+			scale: 1.0,
 			render_node: PathBuf::from("/dev/dri/renderD128"),
 			vulkan_instance: None,
 			runtime_dir: None,

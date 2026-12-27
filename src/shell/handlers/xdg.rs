@@ -37,10 +37,10 @@ impl XdgShellHandler for FerriscopeState {
 		//
 		// Only the size is configured here; the pass fullscreens and activates the
 		// window that wins, and moves the keyboard.
-		let geometry = self.output_rect();
+		let size = self.toplevel_size();
 		surface.with_pending_state(|state| {
 			state.states.unset(xdg_toplevel::State::Activated);
-			state.size = Some(geometry.size);
+			state.size = Some(size);
 		});
 		surface.send_configure();
 		self.track_xdg_window(&surface);

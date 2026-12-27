@@ -126,8 +126,11 @@ impl FerriscopeState {
 			return Shape::Hidden;
 		};
 		let hotspot = image.hotspot;
-		let buffer = with_renderer_surface_state(&image.surface, |state| state.buffer().cloned()).flatten();
-		let Some(buffer) = buffer else {
+		let drawn = with_renderer_surface_state(&image.surface, |state| {
+			state.buffer().cloned().zip(state.surface_size())
+		})
+		.flatten();
+		let Some((buffer, logical)) = drawn else {
 			// The client has not attached a buffer yet: nothing is drawn.
 			return Shape::Hidden;
 		};
@@ -166,8 +169,9 @@ impl FerriscopeState {
 			Some(CursorImageData {
 				width: width as u32,
 				height: height as u32,
-				hotspot_x: hotspot.x.clamp(0, width - 1) as u32,
-				hotspot_y: hotspot.y.clamp(0, height - 1) as u32,
+				// The hotspot is in surface pixels, and the image in buffer pixels.
+				hotspot_x: (hotspot.x * width / logical.w.max(1)).clamp(0, width - 1) as u32,
+				hotspot_y: (hotspot.y * height / logical.h.max(1)).clamp(0, height - 1) as u32,
 				rgba,
 			})
 		});

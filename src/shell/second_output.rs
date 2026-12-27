@@ -304,6 +304,8 @@ impl FerriscopeState {
 			state.states.set(xdg_toplevel::State::Fullscreen);
 			state.size = Some(size);
 		});
+		// The second output is not scaled.
+		Self::set_surface_scale(surface.wl_surface(), 1.0);
 		surface.send_configure();
 		self.mark_focus_dirty();
 		true

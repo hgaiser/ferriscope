@@ -7,6 +7,7 @@ use smithay::{
 	utils::{Logical, Point, Rectangle, Size},
 	wayland::{
 		compositor::{get_parent, with_states},
+		fractional_scale::with_fractional_scale,
 		shell::xdg::SurfaceCachedState,
 	},
 };
@@ -63,6 +64,17 @@ pub(in crate::shell) fn root_surface(surface: &WlSurface) -> WlSurface {
 	root
 }
 
+/// `scale`, or 1.0 when it is not a number from 1.0 to 5.0.
+fn usable_scale(scale: f64) -> f64 {
+	if (1.0..=5.0).contains(&scale) { scale } else { 1.0 }
+}
+
+/// `output` in the logical pixels of a client that draws at `scale`.
+fn scaled_size(output: Size<i32, Logical>, scale: f64) -> Size<i32, Logical> {
+	let side = |value: i32| ((f64::from(value) / scale).round() as i32).max(1);
+	Size::from((side(output.w), side(output.h)))
+}
+
 impl FerriscopeState {
 	/// The output's own size at the output origin — the true output size, not
 	/// the bounding box of mapped windows.
@@ -72,6 +84,26 @@ impl FerriscopeState {
 	/// the output-fill transform.
 	pub(in crate::shell) fn output_rect(&self) -> Rectangle<i32, Logical> {
 		Rectangle::from_size(Size::from((self.config.width as i32, self.config.height as i32)))
+	}
+
+	/// How large Wayland windows draw their content ([`crate::CompositorConfig::scale`]).
+	pub(in crate::shell) fn wayland_scale(&self) -> f64 {
+		usable_scale(self.config.scale)
+	}
+
+	/// The size a Wayland toplevel is configured to: the output in the client's logical pixels.
+	///
+	/// The client draws at [`Self::wayland_scale`], so its buffer has the size of the output, and
+	/// the output-fill transform puts it there pixel for pixel and maps input back.
+	pub(in crate::shell) fn toplevel_size(&self) -> Size<i32, Logical> {
+		scaled_size(self.output_rect().size, self.wayland_scale())
+	}
+
+	/// Tell `surface` to draw at `scale`, if its client asked for a fractional scale.
+	pub(in crate::shell) fn set_surface_scale(surface: &WlSurface, scale: f64) {
+		with_states(surface, |states| {
+			with_fractional_scale(states, |fractional| fractional.set_preferred_scale(scale));
+		});
 	}
 
 	/// The scene position of a window's surface.
@@ -137,7 +169,17 @@ impl FerriscopeState {
 	/// through `map_toplevel`), so `should_fill_output` holds by construction and
 	/// the (X11-round-tripping) Steam classification is not needed here.
 	pub(in crate::shell) fn output_fill(&self) -> Option<OutputFill> {
-		OutputFill::for_source(self.output_rect().size, self.role_source_size()?)
+		let source = self.role_source_size()?;
+		let scale = self.wayland_scale();
+		// A scaled toplevel drew the output's pixels, but its logical size is rounded: a fit would
+		// resample it by a fraction of a pixel.
+		if scale != 1.0 && source == self.toplevel_size() {
+			return Some(OutputFill {
+				scale,
+				offset: (0.0, 0.0),
+			});
+		}
+		OutputFill::for_source(self.output_rect().size, source)
 	}
 
 	/// The corner of the role holder's geometry in scene coordinates.
@@ -284,6 +326,27 @@ mod tests {
 
 	use super::*;
 	use crate::scaling::OutputFill;
+
+	#[test]
+	fn a_scaled_toplevel_draws_the_whole_output() {
+		// The client draws `logical * scale` pixels, rounded: that must be the output again.
+		for (width, height) in [(2340, 1080), (2100, 1080), (1920, 1080), (3024, 1964), (2560, 1600)] {
+			for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+				let logical = scaled_size(Size::from((width, height)), scale);
+				let drawn = |side: i32| (f64::from(side) * scale).round() as i32;
+				let off = (drawn(logical.w) - width).abs().max((drawn(logical.h) - height).abs());
+				assert!(off <= 1, "{width}x{height} at {scale}: {logical:?} is off by {off}");
+			}
+		}
+	}
+
+	#[test]
+	fn an_unusable_scale_is_one() {
+		assert_eq!(usable_scale(1.5), 1.5);
+		for scale in [0.0, 0.5, -1.0, 5.5, f64::NAN, f64::INFINITY] {
+			assert_eq!(usable_scale(scale), 1.0, "{scale}");
+		}
+	}
 
 	#[test]
 	fn overlay_pointer_point_inverts_the_overlay_fit() {

@@ -547,6 +547,11 @@ impl FerriscopeState {
 
 		let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
 		let viewporter_state = smithay::wayland::viewporter::ViewporterState::new::<Self>(&display_handle);
+		// Only for a scaled output, so nothing changes for clients without it. A global outlives
+		// its state.
+		if config.scale != 1.0 {
+			let _ = smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&display_handle);
+		}
 		// Nested compositors (kwin) refuse to start without single-pixel buffers.
 		let _ = smithay::wayland::single_pixel_buffer::SinglePixelBufferState::new::<Self>(&display_handle);
 		let _ = smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&display_handle);

@@ -227,6 +227,7 @@ impl FerriscopeState {
 		elements.clear();
 		self.cursor.visible = false;
 		if let Some((surface, location)) = self.cursor_render_target() {
+			let cursor_scale = self.cursor_scale(&surface);
 			let cursor_elements = render_elements_from_surface_tree::<
 				VulkanRenderer,
 				WaylandSurfaceRenderElement<VulkanRenderer>,
@@ -235,6 +236,7 @@ impl FerriscopeState {
 			elements.extend(
 				cursor_elements
 					.into_iter()
+					.map(|element| RescaleRenderElement::from_element(element, location, cursor_scale))
 					.map(|element| FrameRenderElements::Cursor(SdrOnHdr::new(element, conversion.clone()))),
 			);
 		}
@@ -635,12 +637,20 @@ impl FerriscopeState {
 			.unwrap_or(OPAQUE)
 	}
 
+	/// The scale a cursor `surface` is drawn at: a Wayland client's cursor is sized like its
+	/// windows, and Xwayland is not scaled.
+	fn cursor_scale(&self, surface: &WlSurface) -> f64 {
+		let xwayland = surface
+			.client()
+			.is_some_and(|client| client.get_data::<smithay::xwayland::XWaylandClientData>().is_some());
+		if xwayland { 1.0 } else { self.wayland_scale() }
+	}
+
 	/// The cursor surface and its top-left in physical output coordinates, or
 	/// `None` when no cursor image should be drawn (none set, or the client
 	/// hid it).
 	///
-	/// The output scale is fixed at 1.0, so logical and physical coordinates
-	/// coincide up to rounding.
+	/// The hotspot is in the client's logical pixels, so it takes the client's scale.
 	pub(in crate::shell) fn cursor_render_target(&self) -> Option<(WlSurface, Point<i32, Physical>)> {
 		// `MouseCursor::paint` returns early while `bCursorHidden`
 		// (`steamcompmgr.cpp:2327`). An embedder that draws the cursor itself
@@ -649,7 +659,9 @@ impl FerriscopeState {
 			return None;
 		}
 		let surface = self.cursor_state.image()?.surface.clone();
-		let location = self.cursor_state.image_location(self.cursor.location)?;
+		let location = self
+			.cursor_state
+			.image_location(self.cursor.location, self.cursor_scale(&surface))?;
 		Some((
 			surface,
 			Point::from((location.x.round() as i32, location.y.round() as i32)),

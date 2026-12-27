@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `CompositorConfig::scale` (`--scale`): Wayland windows draw their text and controls larger, at the full resolution of the output (`wp_fractional_scale_v1`). It is meant for nested desktops: KWin takes its scale only from its host.
+
 ## [v0.6.3] - 2026-12-24
 
 ### Fixed
