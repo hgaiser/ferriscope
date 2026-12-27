@@ -129,19 +129,20 @@ impl FerriscopeState {
 		let (hit, point) = if role_on_top && role_hit.is_some() {
 			(role_hit, role_scene.unwrap_or_else(|| self.output_to_scene(pos)))
 		} else {
-			// A dialog/popup on top, or no output-fill transform: the unscaled
-			// element keeps output-space coordinates.
-			let hit = under.and_then(|(window, location)| {
-				self.window_surface_under(window, pos - location.to_f64())
+			// A dialog/popup on top, or no output-fill transform.
+			let point = under.map_or(pos, |(_, point)| point);
+			let hit = under.and_then(|(window, point)| {
+				let location = self.surface_origin(window)?;
+				self.window_surface_under(window, point - location.to_f64())
 					.map(|(surface, p)| (surface, (p + location).to_f64()))
 			});
-			(hit, pos)
+			(hit, point)
 		};
 		(hit, point)
 	}
 
 	/// The topmost `space` element under `pos` that may take pointer focus, with
-	/// its render location.
+	/// `pos` in its scene space ([`Self::window_fill`]).
 	///
 	/// `space` holds exactly the windows being drawn (the focus window and its
 	/// override, the override above), so this is [`Space::element_under`] with
@@ -151,17 +152,20 @@ impl FerriscopeState {
 	pub(in crate::shell) fn element_under_pointer(
 		&self,
 		pos: Point<f64, Logical>,
-	) -> Option<(&Window, Point<i32, Logical>)> {
+	) -> Option<(&Window, Point<f64, Logical>)> {
 		for window in self.space.elements().rev() {
 			let (Some(location), Some(render_location)) =
 				(self.space.element_location(window), self.surface_origin(window))
 			else {
 				continue;
 			};
+			let pos = self.window_fill(window).map_or(pos, |fill| {
+				Point::from(fill.output_to_content(pos.x, pos.y)) + location.to_f64()
+			});
 			if self.content_overrides.presented(window).is_some() {
 				// See `window_surface_under`: hit by the window's geometry.
 				if Rectangle::new(location, window.geometry().size).to_f64().contains(pos) {
-					return Some((window, render_location));
+					return Some((window, pos));
 				}
 				continue;
 			}
@@ -172,7 +176,7 @@ impl FerriscopeState {
 				continue;
 			}
 			if window.is_in_input_region(&(pos - render_location.to_f64())) {
-				return Some((window, render_location));
+				return Some((window, pos));
 			}
 		}
 		None
@@ -335,12 +339,10 @@ impl FerriscopeState {
 				let mut absolute = None;
 				if !self.capture.is_locked() {
 					self.note_pointer_moved();
-					let (ox, oy) = if on_role {
-						self.cursor_input_delta(dx, dy)
-					} else {
-						(dx, dy)
-					};
-					let proposed = self.cursor.location + Point::from((ox, oy));
+					// The cursor lives in output space, and the delta is in the
+					// surface's own units.
+					let scale = under.as_ref().map_or(1.0, |(surface, _)| self.surface_scale(surface));
+					let proposed = self.cursor.location + Point::from((dx * scale, dy * scale));
 					self.cursor.location = self.clamp_to_capture(proposed);
 					absolute = Some(self.pointer_under(self.cursor.location));
 				}

@@ -30,9 +30,8 @@ pub struct CompositorConfig {
 	///
 	/// The output keeps its size. With 1.5, Wayland toplevels are configured to the output size
 	/// divided by 1.5 and told to draw at 1.5 (`wp_fractional_scale_v1`), so their text and
-	/// controls are larger and stay sharp. A client that does not know the protocol is enlarged.
-	/// X11 windows are not scaled, and neither are dialogs over the fullscreen window. It is meant
-	/// for a nested desktop, which is a single window: KWin takes its scale only from its host.
+	/// controls are larger and stay sharp. A client that knows only whole scales draws at 2 and
+	/// is scaled down; one that knows neither is enlarged. X11 windows are not scaled.
 	pub scale: f64,
 	/// DRM render node used for offscreen rendering.
 	pub render_node: PathBuf,

@@ -1,14 +1,12 @@
 //! Render-element types and the offscreen render call.
 
-use std::collections::HashSet;
-
 use smithay::{
 	backend::{
 		allocator::{Format, Fourcc, Modifier, dmabuf::Dmabuf, format::FormatSet},
 		renderer::{
 			Bind, Color32F,
 			element::{
-				Id, Wrap, render_elements,
+				Wrap, render_elements,
 				surface::WaylandSurfaceRenderElement,
 				utils::{RelocateRenderElement, RescaleRenderElement},
 			},
@@ -17,8 +15,6 @@ use smithay::{
 		},
 	},
 	desktop::space::SpaceRenderElements,
-	reexports::wayland_server::protocol::wl_surface::WlSurface,
-	wayland::compositor::{TraversalAction, with_surface_tree_downward},
 };
 
 use crate::{
@@ -27,25 +23,6 @@ use crate::{
 };
 
 use crate::shell::render::{damage::FrameDamage, hdr_shader::SdrOnHdr};
-
-/// Every `wl_surface` id in a window's surface tree (root plus subsurfaces).
-///
-/// Fills `ids` (cleared first) so the set's allocation is reused across frames.
-/// Used to pick the role holder's render elements out of the composited space
-/// for the output-fill transform; the ids match the ones
-/// `render_elements_from_surface_tree` builds for each surface.
-pub(in crate::shell) fn window_surface_ids(root: &WlSurface, ids: &mut HashSet<Id>) {
-	ids.clear();
-	with_surface_tree_downward(
-		root,
-		(),
-		|_, _, _| TraversalAction::DoChildren(()),
-		|surface, _, _| {
-			ids.insert(Id::from_wayland_resource(surface));
-		},
-		|_, _, _| true,
-	);
-}
 
 /// A pool buffer format: a fourcc and every modifier the renderer can render
 /// into with it.
@@ -133,7 +110,6 @@ pub(in crate::shell) type FrameElements = Vec<FrameRenderElements>;
 #[derive(Default)]
 pub(in crate::shell) struct FrameScratch {
 	pub(in crate::shell) elements: FrameElements,
-	pub(in crate::shell) role_ids: HashSet<Id>,
 }
 
 /// Render `elements` into a bound target, returning the GPU sync point for the

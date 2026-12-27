@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use smithay::output::{Mode as OutputMode, Scale as OutputScale};
+use smithay::output::Mode as OutputMode;
 use smithay::utils::{Point, Rectangle, Size, Transform};
 
 use crate::compositor::DisplayMode;
@@ -58,7 +58,7 @@ impl FerriscopeState {
 		self.output.change_current_state(
 			Some(output_mode),
 			Some(Transform::Normal),
-			Some(OutputScale::Integer(1)),
+			Some(Self::advertised_scale(self.config.scale)),
 			None,
 		);
 		self.output.set_preferred(output_mode);

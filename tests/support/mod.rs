@@ -583,7 +583,7 @@ impl App {
 				break;
 			}
 		}
-		let shm = self.create_shm_buffer(qh, width, height, WINDOW_COLOR);
+		let shm = self.create_shm_buffer(qh, width, height, POPUP_COLOR);
 		surface.attach(Some(&shm.buffer), 0, 0);
 		surface.damage(0, 0, width, height);
 		surface.commit();
@@ -1675,6 +1675,8 @@ const HEIGHT: u32 = 240;
 /// The window buffer's opaque fill (AARRGGBB): a mid blue, deliberately not
 /// black so a mapped-window check and a cursor diff are both easy to read.
 const WINDOW_COLOR: u32 = 0xff20_4060;
+/// A popup, 0xAARRGGBB: not the window's colour, to find it in a frame.
+const POPUP_COLOR: u32 = 0xFF20_40C0;
 /// The layer surface's size, in pixels.
 pub const LAYER_SIZE: (i32, i32) = (100, 50);
 /// The layer surface's opaque fill (AARRGGBB): a red, unlike the window and the

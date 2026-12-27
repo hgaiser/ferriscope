@@ -31,7 +31,7 @@ use smithay::{
 	},
 	desktop::{PopupManager, Space, Window},
 	input::{Seat, SeatState},
-	output::{Mode as OutputMode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
+	output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel},
 	reexports::{
 		calloop::{
 			self, EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken, generic::Generic,
@@ -600,7 +600,12 @@ impl FerriscopeState {
 		);
 		output.create_global::<Self>(&display_handle);
 		output.set_preferred(mode);
-		output.change_current_state(Some(mode), Some(Transform::Normal), Some(OutputScale::Integer(1)), None);
+		output.change_current_state(
+			Some(mode),
+			Some(Transform::Normal),
+			Some(Self::advertised_scale(config.scale)),
+			None,
+		);
 
 		let mut space = Space::default();
 		space.map_output(&output, (0, 0));

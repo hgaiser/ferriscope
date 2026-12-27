@@ -2,7 +2,8 @@
 
 use smithay::{
 	backend::renderer::utils::RendererSurfaceStateUserData,
-	desktop::Window,
+	desktop::{Window, find_popup_root_surface},
+	output::Scale as OutputScale,
 	reexports::wayland_server::protocol::wl_surface::WlSurface,
 	utils::{Logical, Point, Rectangle, Size},
 	wayland::{
@@ -182,6 +183,43 @@ impl FerriscopeState {
 		OutputFill::for_source(self.output_rect().size, source)
 	}
 
+	/// The transform a window in the scene is drawn and hit-tested through, about its place in the
+	/// scene: the role holder's output fill, and [`Self::wayland_scale`] for the Wayland windows
+	/// over it (dialogs). A window's popups go with it.
+	pub(in crate::shell) fn window_fill(&self, window: &Window) -> Option<OutputFill> {
+		if self.focus.fullscreen() == Some(window) {
+			return self.output_fill();
+		}
+		let scale = self.wayland_scale();
+		(scale != 1.0 && window.toplevel().is_some()).then_some(OutputFill {
+			scale,
+			offset: (0.0, 0.0),
+		})
+	}
+
+	/// Output pixels per pixel of the window that `surface` or its popup belongs to.
+	pub(in crate::shell) fn surface_scale(&self, surface: &WlSurface) -> f64 {
+		let root = root_surface(surface);
+		let root = self
+			.popups
+			.find_popup(&root)
+			.and_then(|popup| find_popup_root_surface(&popup).ok())
+			.unwrap_or(root);
+		self.window_for_wl_surface(&root)
+			.and_then(|window| self.window_fill(&window))
+			.map_or(1.0, |fill| fill.scale)
+	}
+
+	/// The output's scale as clients see it: the next whole number, for those that do not know
+	/// `wp_fractional_scale_v1` (GTK 3), so their buffer is scaled down instead of up. The
+	/// output's logical size stays its size in pixels, which Xwayland takes for its screen.
+	pub(in crate::shell) fn advertised_scale(scale: f64) -> OutputScale {
+		OutputScale::Custom {
+			advertised_integer: usable_scale(scale).ceil() as i32,
+			fractional: 1.0,
+		}
+	}
+
 	/// The corner of the role holder's geometry in scene coordinates.
 	pub(in crate::shell) fn role_origin(&self) -> Point<f64, Logical> {
 		self.focus
@@ -219,21 +257,6 @@ impl FerriscopeState {
 		}
 	}
 
-	/// Map a role-holder surface-local motion delta into output space for the
-	/// capture cursor position (`* fill.scale`; identity without fill).
-	///
-	/// The delta a client's relative pointer receives is left in surface-local
-	/// units; only the compositor cursor lives in output space and is scaled
-	/// back up, because the role holder's content is scaled down from the
-	/// output.: this replaces `scene_input_delta`, which
-	/// divided the *delivered* delta and reduced the look range.
-	pub(in crate::shell) fn cursor_input_delta(&self, dx: f64, dy: f64) -> (f64, f64) {
-		match self.output_fill() {
-			Some(fill) => (dx * fill.scale, dy * fill.scale),
-			None => (dx, dy),
-		}
-	}
-
 	/// The window whose root surface is `surface`, if any.
 	pub(in crate::shell) fn window_for_wl_surface(&self, surface: &WlSurface) -> Option<Window> {
 		let root = root_surface(surface);
@@ -260,32 +283,26 @@ impl FerriscopeState {
 	/// A window's rendered content rect in output space, half-open
 	/// (`x0..x1`, `y0..y1`).
 	///
-	/// The role holder and Steam overlays are drawn with their own
-	/// content-to-output fill: the role holder while it is fit-scaled
-	///and every overlay always; dialogs, peers and popups keep their scene placement.
+	/// Steam overlays are always fit to the output, and the windows in the scene are drawn through
+	/// their [`Self::window_fill`].
 	pub(in crate::shell) fn rendered_window_rect(&self, window: &Window) -> (f64, f64, f64, f64) {
 		let output = self.output_rect().size;
-		let is_role = self.focus.fullscreen() == Some(window);
 		let overlay = self.overlays.iter().find(|overlay| &overlay.window == window);
-		// The role holder is transformed only while its output fill is active;
-		// a Steam overlay is always fit to the output, whether or not the role
-		// holder is scaled.
-		let fits_output = overlay.is_some_and(|overlay| overlay.role != crate::shell::OverlayLayer::External)
-			|| (is_role && self.output_fill().is_some());
-		if fits_output {
-			let source = if is_role {
-				self.role_source_size()
-			} else {
-				self.window_source_size(window)
+		let transformed = if overlay.is_some_and(|overlay| overlay.role != crate::shell::OverlayLayer::External) {
+			let source = self.window_source_size(window).unwrap_or_default();
+			let Some(fill) = OutputFill::for_source(output, source) else {
+				// Identity fill for this window: it fills the output.
+				return (0.0, 0.0, f64::from(output.w), f64::from(output.h));
 			};
-			if let Some(fill) = source.and_then(|size| OutputFill::for_source(output, size)) {
-				let source = source.unwrap_or_default();
-				let (x0, y0) = fill.content_to_output(0.0, 0.0);
-				let (x1, y1) = fill.content_to_output(f64::from(source.w), f64::from(source.h));
-				return (x0, y0, x1, y1);
-			}
-			// Identity fill for this window: it fills the output.
-			return (0.0, 0.0, f64::from(output.w), f64::from(output.h));
+			Some((fill, source))
+		} else {
+			self.window_fill(window).zip(self.window_content_size(window))
+		};
+		if let Some((fill, source)) = transformed {
+			let (x0, y0) = fill.content_to_output(0.0, 0.0);
+			let (x1, y1) = fill.content_to_output(f64::from(source.w), f64::from(source.h));
+			// A scaled window's rounded size can end a fraction past the output.
+			return (x0, y0, x1.min(f64::from(output.w)), y1.min(f64::from(output.h)));
 		}
 		let location = match overlay {
 			Some(overlay) => overlay.location.to_f64(),

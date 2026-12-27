@@ -125,7 +125,6 @@ impl FerriscopeState {
 			// cursor either.
 			return Shape::Hidden;
 		};
-		let hotspot = image.hotspot;
 		let drawn = with_renderer_surface_state(&image.surface, |state| {
 			state.buffer().cloned().zip(state.surface_size())
 		})
@@ -134,6 +133,11 @@ impl FerriscopeState {
 			// The client has not attached a buffer yet: nothing is drawn.
 			return Shape::Hidden;
 		};
+		// The size the frames would show it at, whatever size the client drew it at.
+		let scale = self.cursor_scale(&image.surface);
+		let shown = |side: i32| (f64::from(side) * scale).round().clamp(1.0, f64::from(MAX_EDGE)) as u32;
+		let size = (shown(logical.w), shown(logical.h));
+		let hotspot = |at: i32, side: u32| ((f64::from(at) * scale) as i32).clamp(0, side as i32 - 1) as u32;
 		let pixels = with_buffer_contents(&buffer, |ptr, length, data| {
 			let (width, height, stride, offset) = (data.width, data.height, data.stride, data.offset);
 			if !(1..=MAX_EDGE).contains(&width) || !(1..=MAX_EDGE).contains(&height) {
@@ -167,12 +171,11 @@ impl FerriscopeState {
 				);
 			}
 			Some(CursorImageData {
-				width: width as u32,
-				height: height as u32,
-				// The hotspot is in surface pixels, and the image in buffer pixels.
-				hotspot_x: (hotspot.x * width / logical.w.max(1)).clamp(0, width - 1) as u32,
-				hotspot_y: (hotspot.y * height / logical.h.max(1)).clamp(0, height - 1) as u32,
-				rgba,
+				width: size.0,
+				height: size.1,
+				hotspot_x: hotspot(image.hotspot.x, size.0),
+				hotspot_y: hotspot(image.hotspot.y, size.1),
+				rgba: resized(rgba, (width as u32, height as u32), size),
 			})
 		});
 		match pixels {
@@ -181,6 +184,41 @@ impl FerriscopeState {
 			_ => Shape::Default,
 		}
 	}
+}
+
+/// Straight RGBA `pixels` of size `from`, at size `to`: each pixel is the average of the area it
+/// covers, weighted by alpha.
+fn resized(pixels: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+	if from == to {
+		return pixels;
+	}
+	// The source pixels that pixel `at` of `to` covers, and how much of each.
+	let covered = |at: u32, from: u32, to: u32| {
+		let step = f64::from(from) / f64::from(to);
+		let (start, end) = (f64::from(at) * step, f64::from(at + 1) * step);
+		(start as u32..(end.ceil() as u32).min(from))
+			.map(move |pixel| (pixel, end.min(f64::from(pixel + 1)) - start.max(f64::from(pixel))))
+	};
+	let mut out = Vec::with_capacity((to.0 * to.1 * 4) as usize);
+	for y in 0..to.1 {
+		for x in 0..to.0 {
+			let (mut colour, mut alpha, mut area) = ([0.0; 3], 0.0, 0.0);
+			for (row, height) in covered(y, from.1, to.1) {
+				for (column, width) in covered(x, from.0, to.0) {
+					let pixel = &pixels[((row * from.0 + column) * 4) as usize..][..4];
+					let weight = width * height * f64::from(pixel[3]);
+					for (sum, &value) in colour.iter_mut().zip(pixel) {
+						*sum += weight * f64::from(value);
+					}
+					alpha += weight;
+					area += width * height;
+				}
+			}
+			out.extend(colour.map(|sum| if alpha > 0.0 { (sum / alpha).round() as u8 } else { 0 }));
+			out.push((alpha / area).round() as u8);
+		}
+	}
+	out
 }
 
 /// One pixel of a little-endian ARGB shared-memory buffer (B, G, R, A in memory, with
@@ -197,7 +235,21 @@ fn to_rgba([b, g, r, a]: [u8; 4], alpha: bool) -> [u8; 4] {
 
 #[cfg(test)]
 mod tests {
-	use super::to_rgba;
+	use super::{resized, to_rgba};
+
+	#[test]
+	fn a_cursor_is_resized_by_area() {
+		let (red, clear) = ([200, 0, 0, 255], [0, 0, 0, 0]);
+		let image = [red, clear].concat();
+		assert_eq!(resized(image.clone(), (2, 1), (2, 1)), image);
+		assert_eq!(
+			resized(image.clone(), (2, 1), (4, 1)),
+			[red, red, clear, clear].concat()
+		);
+		// Half covered: half the alpha, and the colour does not darken.
+		assert_eq!(resized(image.clone(), (2, 1), (1, 1)), [200, 0, 0, 128]);
+		assert_eq!(resized(image, (2, 1), (3, 1)), [red, [200, 0, 0, 128], clear].concat());
+	}
 
 	#[test]
 	fn pixels_lose_their_premultiplied_alpha() {

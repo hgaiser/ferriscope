@@ -125,7 +125,9 @@ impl FerriscopeState {
 			TouchClickMode::Trackpad => {
 				// The relative motion is the distance, in the focused surface's
 				// own units, from the pointer to the touch.
-				let delta = self.output_to_scene(position) - self.output_to_scene(self.cursor.location);
+				let (under, _) = self.pointer_under(self.cursor.location);
+				let scale = under.map_or(1.0, |(surface, _)| self.surface_scale(&surface));
+				let delta = (position - self.cursor.location).downscale(scale);
 				self.apply_input(InputEvent::PointerMotionDelta {
 					dx: delta.x,
 					dy: delta.y,

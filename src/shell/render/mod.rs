@@ -14,7 +14,7 @@ use smithay::{
 	backend::renderer::{
 		Bind,
 		element::{
-			AsRenderElements, Element, Kind, Wrap,
+			AsRenderElements, Kind, Wrap,
 			surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
 			utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
 		},
@@ -38,10 +38,10 @@ use crate::{
 #[cfg(feature = "test-support")]
 use crate::frame::{PixelBuffer, PixelFormat};
 use crate::shell::OverlayLayer;
+use crate::shell::render::elements::FrameElements;
 use crate::shell::render::elements::FrameRenderElements;
 use crate::shell::render::elements::FrameScratch;
 use crate::shell::render::elements::render_into;
-use crate::shell::render::elements::window_surface_ids;
 use crate::shell::render::hdr_shader::SdrOnHdr;
 use crate::shell::render::pool::encode_handle;
 use crate::shell::render::pool::export_acquire_fence;
@@ -57,9 +57,6 @@ use smithay::{
 /// `GAMESCOPECTRL_REQUEST_SCREENSHOT` request (gamescope's default path,
 /// `steamcompmgr.cpp:7226`).
 const STEAM_SCREENSHOT_PATH: &str = "/tmp/gamescope.png";
-
-/// The space's render elements.
-type SpaceElements = Vec<SpaceRenderElements<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>>;
 
 impl FerriscopeState {
 	/// A cheap signature of the composited scene, used to skip re-compositing
@@ -254,10 +251,7 @@ impl FerriscopeState {
 		// cursor, so both Wayland and Xwayland overlays work.
 		//
 		// A window the WSI layer drives is drawn from its override surface
-		// (`window_content_surface`). The role holder's committed content is scaled to fill the output.
-		// Only its own surface tree is transformed; dialogs, peers and the
-		// cursor keep their size and position.
-		let role_fill = self.output_fill();
+		// (`window_content_surface`).
 		let output_size = self.output_rect().size;
 
 		for role in [
@@ -337,29 +331,7 @@ impl FerriscopeState {
 			);
 		}
 
-		match self
-			.focus
-			.fullscreen()
-			.and_then(|window| self.window_content_surface(window))
-		{
-			Some(root) => window_surface_ids(&root, &mut scratch.role_ids),
-			None => scratch.role_ids.clear(),
-		}
-		let role_ids = &scratch.role_ids;
-		let role_origin = self.role_origin();
-		let role_origin = Point::<i32, Physical>::from((role_origin.x.round() as i32, role_origin.y.round() as i32));
-		let role_offset = role_fill
-			.map(|fill| Point::<i32, Physical>::from((fill.offset.0.round() as i32, fill.offset.1.round() as i32)))
-			.unwrap_or_default();
-		elements.extend(space_elements.into_iter().map(|element| match role_fill {
-			Some(fill) if role_ids.contains(element.id()) => {
-				let rescaled = RescaleRenderElement::from_element(element, role_origin, (fill.scale, fill.scale));
-				let relocated =
-					RelocateRenderElement::from_element(rescaled, role_offset - role_origin, Relocate::Relative);
-				FrameRenderElements::ScaledSpace(relocated)
-			},
-			_ => FrameRenderElements::Space(element),
-		}));
+		elements.extend(space_elements);
 
 		// A DMA-BUF sink takes the pool buffer directly. Every other sink keeps
 		// the CPU readback path, which only the `test-support` recorder needs.
@@ -584,8 +556,9 @@ impl FerriscopeState {
 
 	/// The space's render elements, top-most first, like
 	/// [`smithay::desktop::space_render_elements`]; a window the WSI layer drives
-	/// contributes its override surface's tree instead of Xwayland's own.
-	fn space_elements(&mut self) -> Result<SpaceElements> {
+	/// contributes its override surface's tree instead of Xwayland's own. Each window is drawn
+	/// through its [`Self::window_fill`], with its popups.
+	fn space_elements(&mut self) -> Result<FrameElements> {
 		let Some(output_geo) = self.space.output_geometry(&self.output) else {
 			return Err(Error::Render("space elements: output is not mapped".into()));
 		};
@@ -595,6 +568,25 @@ impl FerriscopeState {
 				continue;
 			};
 			let render_location = (origin - output_geo.loc).to_physical_precise_round(Scale::from(1.0));
+			let fill = self.window_fill(window);
+			let place = self
+				.space
+				.element_location(window)
+				.unwrap_or_default()
+				.to_physical_precise_round(Scale::from(1.0));
+			let draw = |element| {
+				let element = SpaceRenderElements::Element(Wrap::from(element));
+				let Some(fill) = fill else {
+					return FrameRenderElements::Space(element);
+				};
+				let offset = Point::<i32, Physical>::from((fill.offset.0.round() as i32, fill.offset.1.round() as i32));
+				let rescaled = RescaleRenderElement::from_element(element, place, (fill.scale, fill.scale));
+				FrameRenderElements::ScaledSpace(RelocateRenderElement::from_element(
+					rescaled,
+					offset - place,
+					Relocate::Relative,
+				))
+			};
 			if let Some(surface) = self.content_overrides.presented(window) {
 				elements.extend(
 					render_elements_from_surface_tree::<VulkanRenderer, WaylandSurfaceRenderElement<VulkanRenderer>>(
@@ -606,7 +598,7 @@ impl FerriscopeState {
 						Kind::Unspecified,
 					)
 					.into_iter()
-					.map(|element| SpaceRenderElements::Element(Wrap::from(element))),
+					.map(draw),
 				);
 			} else if self
 				.space
@@ -622,7 +614,7 @@ impl FerriscopeState {
 							1.0,
 						)
 						.into_iter()
-						.map(|element| SpaceRenderElements::Element(Wrap::from(element))),
+						.map(draw),
 				);
 			}
 		}
@@ -639,7 +631,7 @@ impl FerriscopeState {
 
 	/// The scale a cursor `surface` is drawn at: a Wayland client's cursor is sized like its
 	/// windows, and Xwayland is not scaled.
-	fn cursor_scale(&self, surface: &WlSurface) -> f64 {
+	pub(in crate::shell) fn cursor_scale(&self, surface: &WlSurface) -> f64 {
 		let xwayland = surface
 			.client()
 			.is_some_and(|client| client.get_data::<smithay::xwayland::XWaylandClientData>().is_some());

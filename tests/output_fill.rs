@@ -258,6 +258,110 @@ fn smaller_surface_is_scaled_to_fill_the_output() {
 	assert!(started.guard.stop(), "compositor stopped cleanly");
 }
 
+/// With `CompositorConfig::scale`, a popup, a dialog and an exported cursor take the scale of the
+/// window.
+#[test]
+#[ignore = "requires GPU"]
+fn a_scaled_window_scales_its_popups_dialogs_and_cursor() {
+	assert_scales_with_the_window(2.0, None);
+}
+
+/// A popup of a window that is enlarged to the output is enlarged with it.
+#[test]
+#[ignore = "requires GPU"]
+fn a_smaller_window_scales_its_popups() {
+	assert_scales_with_the_window(1.0, Some(SURFACE));
+}
+
+/// Check a window that is drawn at twice its size, by `scale` or by its own smaller size.
+fn assert_scales_with_the_window(scale: f64, buffer_size: Option<(i32, i32)>) {
+	let record_dir = unique_record_dir();
+	let options = ClientOptions {
+		buffer_size,
+		..Default::default()
+	};
+	let mut started = support::start_configured(options, |config| {
+		config.scale = scale;
+		config.output = ferriscope::FrameOutput::Recorder(ferriscope::RecorderOutput {
+			dir: Some(record_dir.clone()),
+			max_frames: Some(RECORD_LIMIT),
+			..ferriscope::RecorderOutput::default()
+		});
+	});
+	assert!(
+		wait_for_fill_frame(&record_dir, MAPPED_TIMEOUT).is_some(),
+		"no scaled window"
+	);
+
+	assert!(started.client.command(CommandKind::CreatePopup {
+		x: 20,
+		y: 10,
+		width: 50,
+		height: 40,
+		grab: false,
+	}));
+	let popup = [0x20, 0x40, 0xC0];
+	let drawn = || {
+		let frame = read_frame(&record_dir, latest_sequence(&record_dir)?)?;
+		let hits: Vec<_> = (0..WIDTH * HEIGHT)
+			.filter(|i| {
+				frame.rgb[i * 3..i * 3 + 3]
+					.iter()
+					.zip(popup)
+					.all(|(a, b)| a.abs_diff(b) < 4)
+			})
+			.map(|i| (i % WIDTH, i / WIDTH))
+			.collect();
+		Some((*hits.first()?, *hits.last()?))
+	};
+	let deadline = Instant::now() + CURSOR_TIMEOUT;
+	while drawn() != Some(((40, 20), (139, 99))) && Instant::now() < deadline {
+		thread::sleep(POLL_SLICE);
+	}
+	assert_eq!(drawn(), Some(((40, 20), (139, 99))), "the popup's first and last pixel");
+
+	let mut expect_motion = |target, points: [(i32, i32); 2], local: (f64, f64)| {
+		let surface = started.client.surface_id(target).expect("surface id");
+		for (x, y) in points {
+			support::send_line(&mut started.control, &format!("motion-abs {x} {y}\n"));
+		}
+		assert!(
+			support::wait_log(&started.client, POINTER_TIMEOUT, |log| {
+				log.pointer_enter.last() == Some(&surface)
+					&& log
+						.pointer_motion
+						.last()
+						.is_some_and(|&(x, y)| (x - local.0).abs() < 1.0 && (y - local.1).abs() < 1.0)
+			}),
+			"output points {points:?} did not reach {target:?} at {local:?}: {:?}",
+			started.client.snapshot().pointer_motion
+		);
+	};
+	// The first motion enters, the second is reported as motion.
+	expect_motion(Target::Popup, [(100, 60), (104, 64)], (32.0, 22.0));
+	if scale != 1.0 {
+		assert!(started.client.command(CommandKind::CreateChildToplevel));
+		expect_motion(Target::Child, [(290, 200), (300, 220)], (150.0, 110.0));
+
+		assert!(started.client.command(CommandKind::SetCursor));
+		started._handles.cursor.set_separate(true).expect("cursor export");
+		let deadline = Instant::now() + CURSOR_TIMEOUT;
+		let mut image = None;
+		while image.is_none() && Instant::now() < deadline {
+			match started._handles.cursor_updates.try_recv() {
+				Some(ferriscope::CursorUpdate::Image(update)) => image = Some((update.width, update.height)),
+				Some(_) => {},
+				None => thread::sleep(POLL_SLICE),
+			}
+		}
+		assert_eq!(image, Some((32, 32)), "a 16x16 cursor at twice its size");
+	}
+
+	started.client.shutdown();
+	assert!(started.guard.stop(), "compositor stopped cleanly");
+	let _ = std::fs::remove_dir_all(&record_dir);
+}
+
 /// A window that draws its own shadow (GTK) fills the output without it: the
 /// shadow is outside the output, and stays out of the way when the window drops
 /// it because it is fullscreen.
