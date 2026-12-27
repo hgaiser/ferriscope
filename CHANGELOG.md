@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-27
+
+### Added
+
+- Scale the popups and dialogs of Wayland apps, and the cursor that an embedder draws itself, with `CompositorConfig::scale`.
+
+### Changed
+
+- Tell apps that know only whole scales, such as GTK 3, the next whole scale, so their windows are scaled down instead of up and stay sharper.
+
+### Fixed
+
+- Draw the popups of a window that is smaller than the output at the window's scale and place.
+- Fix a dropped frame of a client that uses `wp_fifo_v1`, when two of its commits arrived together with the frame tick.
+
 ## [v0.7.0] - 2026-12-27
 
 ### Added
