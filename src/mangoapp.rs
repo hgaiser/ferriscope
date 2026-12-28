@@ -1,12 +1,13 @@
 //! Steam's performance overlay: `mangoapp`, hosted as gamescope hosts it.
 //!
-//! Steam's Quick Access Menu has a "Performance Overlay" control. Steam only
-//! shows it, and acts on it, when the session says it can draw the overlay
-//! (`STEAM_USE_MANGOAPP`), and it switches the overlay by rewriting the file
-//! named by `MANGOHUD_CONFIGFILE`. The overlay itself is `mangoapp`, a separate
-//! X11 client that reads that file and draws a window. gamescope starts it
-//! with `--mangoapp` (`main.cpp:667`, `steamcompmgr.cpp:9971`) and creates the
-//! file with `no_display` in it, so the overlay starts hidden.
+//! Steam's Quick Access Menu has a "Performance Overlay" control. When the
+//! session says that it draws the overlay (`STEAM_USE_MANGOAPP`), Steam switches
+//! it by rewriting the file named by `MANGOHUD_CONFIGFILE`. Otherwise Steam
+//! starts every game through `mangohud` while the overlay is on. The overlay
+//! itself is `mangoapp`, a separate X11 client that reads that file and draws a
+//! window. gamescope starts it with `--mangoapp` (`main.cpp:667`,
+//! `steamcompmgr.cpp:9971`) and creates the file with `no_display` in it, so the
+//! overlay starts hidden.
 //!
 //! [`Mangoapp`] does the same: it writes the file, starts `mangoapp` on the
 //! session's X display and stops it on drop.
@@ -57,10 +58,11 @@ struct StatsMessage {
 /// "Not measured" in a field of [`StatsMessage`].
 const UNSET: u64 = u64::MAX;
 
-/// A running `mangoapp` and the config file Steam rewrites.
+/// `mangoapp` and the config file Steam rewrites.
 #[derive(Debug)]
 pub(crate) struct Mangoapp {
-	child: Child,
+	/// `None` when it cannot be started, for example because it is not installed.
+	child: Option<Child>,
 	config_file: PathBuf,
 	/// The queue `mangoapp` reads, `None` when it cannot be opened.
 	queue: Option<libc::c_int>,
@@ -70,8 +72,11 @@ pub(crate) struct Mangoapp {
 
 impl Mangoapp {
 	/// Write the config file in `config_dir` and start `mangoapp` on X display
-	/// `display_number`. `None` (and a warning) when either fails: the session
-	/// then runs without the overlay, and Steam is not told it exists.
+	/// `display_number`. `None` (and a warning) when the file cannot be written.
+	///
+	/// Without `mangoapp`, Steam is still told that it exists, as gamescope
+	/// does: with its overlay on, Steam otherwise starts every game through
+	/// `mangohud`, and none starts when that is not installed either.
 	pub(crate) fn start(config_dir: &Path, display_number: u32) -> Option<Self> {
 		let config_file = config_dir.join(format!("ferriscope-mangoapp-{}.conf", std::process::id()));
 		if let Err(e) = fs::write(&config_file, INITIAL_CONFIG) {
@@ -90,22 +95,23 @@ impl Mangoapp {
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(Stdio::inherit());
-		match command.spawn() {
+		let child = match command.spawn() {
 			Ok(child) => {
 				tracing::info!(pid = child.id(), config = %config_file.display(), "started mangoapp");
-				Some(Self {
-					child,
-					config_file,
-					queue: open_queue(),
-					last_commit: None,
-				})
+				Some(child)
 			},
 			Err(e) => {
 				tracing::warn!("start {PROGRAM}: {e}; no performance overlay");
-				let _ = fs::remove_file(&config_file);
 				None
 			},
-		}
+		};
+		Some(Self {
+			// Nobody reads the queue without `mangoapp`.
+			queue: child.as_ref().and_then(|_| open_queue()),
+			child,
+			config_file,
+			last_commit: None,
+		})
 	}
 
 	/// Report a buffer window `window` committed at `now`. The gap to its
@@ -169,8 +175,10 @@ impl Mangoapp {
 
 impl Drop for Mangoapp {
 	fn drop(&mut self) {
-		let _ = self.child.kill();
-		let _ = self.child.wait();
+		if let Some(child) = &mut self.child {
+			let _ = child.kill();
+			let _ = child.wait();
+		}
 		let _ = fs::remove_file(&self.config_file);
 	}
 }

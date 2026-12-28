@@ -76,8 +76,8 @@ pub struct CompositorConfig {
 	/// the X display, gives Steam the variables that say it exists
 	/// (`STEAM_USE_MANGOAPP`, `MANGOHUD_CONFIGFILE`, see
 	/// [`crate::Ready::env`]) and stops it with the session. Without a
-	/// `mangoapp` program on `PATH` it logs a warning and the session runs
-	/// without the overlay.
+	/// `mangoapp` program on `PATH` it logs a warning, and Steam's control
+	/// does nothing.
 	pub mangoapp: bool,
 	/// Where the overlay's config file goes; default the runtime directory.
 	///
