@@ -22,7 +22,7 @@ use smithay::{
 	},
 };
 
-use crate::shell::{FerriscopeState, handlers::seat::FocusTarget};
+use crate::shell::{FerriscopeState, focus_pass::set_fullscreen_requested, handlers::seat::FocusTarget};
 
 impl XdgShellHandler for FerriscopeState {
 	fn xdg_shell_state(&mut self) -> &mut XdgShellState {
@@ -35,7 +35,7 @@ impl XdgShellHandler for FerriscopeState {
 		// is the base layer, a dialog drawn over the base, or a window waiting
 		// behind it. Wayland has no Steam atoms, so it has no app id.
 		//
-		// Only the size is configured here; the pass fullscreens and activates the
+		// Only the size is configured here; the pass sizes and activates the
 		// window that wins, and moves the keyboard.
 		let size = self.toplevel_size();
 		surface.with_pending_state(|state| {
@@ -63,6 +63,7 @@ impl XdgShellHandler for FerriscopeState {
 	}
 
 	fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<wl_output::WlOutput>) {
+		set_fullscreen_requested(&surface, true);
 		// A window that asks for the second output goes there.
 		if let Some(output) = &output
 			&& self.fullscreen_on_second_output(&surface, output)
@@ -72,7 +73,18 @@ impl XdgShellHandler for FerriscopeState {
 		// Only the single fullscreen window is fullscreened; a transient asking
 		// to be fullscreen stays a dialog.
 		if surface.parent().is_none() {
-			self.configure_fullscreen(&surface);
+			self.configure_role_holder(&surface);
+		}
+	}
+
+	fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+		// The window keeps filling the output, but as a maximized window.
+		set_fullscreen_requested(&surface, false);
+		if self.holds_role(&surface) {
+			self.configure_role_holder(&surface);
+		} else {
+			// The protocol wants an answer to every request.
+			surface.send_configure();
 		}
 	}
 

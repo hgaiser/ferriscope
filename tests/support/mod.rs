@@ -100,6 +100,8 @@ pub struct Log {
 	pub activated: Vec<u32>,
 	/// Surface ids whose `xdg_toplevel.configure` carried `Fullscreen`.
 	pub fullscreen: Vec<u32>,
+	/// Surface ids whose `xdg_toplevel.configure` carried `Maximized`.
+	pub maximized: Vec<u32>,
 	/// Tokens from `xdg_activation_token_v1.done`.
 	pub activation_tokens: Vec<String>,
 	/// Surface ids that received `wl_keyboard.enter`.
@@ -295,6 +297,8 @@ pub enum CommandKind {
 	/// Commit the window again without its [`ClientOptions::shadow`], as GTK does once it is
 	/// fullscreen.
 	DropShadow,
+	/// Ask for the window to be fullscreen, or to stop being so.
+	SetFullscreen(bool),
 }
 
 /// A mapped layer surface and the objects that keep it alive.
@@ -804,6 +808,16 @@ impl App {
 				text_input.commit();
 			},
 			CommandKind::DropShadow => self.drop_shadow(queue, qh),
+			CommandKind::SetFullscreen(fullscreen) => {
+				if let Some(parent) = &self.parent {
+					if fullscreen {
+						parent.toplevel.set_fullscreen(None);
+					} else {
+						parent.toplevel.unset_fullscreen();
+					}
+				}
+				let _ = queue.roundtrip(self);
+			},
 			CommandKind::DisableTextInput => {
 				if let Some(text_input) = &self.text_input {
 					text_input.disable();
@@ -1240,6 +1254,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for App {
 		};
 		let activated = has_state(xdg_toplevel::State::Activated);
 		let fullscreen = has_state(xdg_toplevel::State::Fullscreen);
+		let maximized = has_state(xdg_toplevel::State::Maximized);
 		let surface_id = state.surface_id_for_toplevel(&proxy.id());
 		let mut log = state.log.lock().expect("log lock");
 		if width > 0 && height > 0 {
@@ -1251,6 +1266,9 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for App {
 			}
 			if fullscreen {
 				log.fullscreen.push(surface_id);
+			}
+			if maximized {
+				log.maximized.push(surface_id);
 			}
 		}
 	}

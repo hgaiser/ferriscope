@@ -620,19 +620,59 @@ fn wayland_transient_takes_focus() {
 		log.keyboard_leave
 	);
 
-	// The transient is not a second fullscreen window: only the parent is ever
-	// fullscreen, so the single-window invariant holds.
-	let mut fullscreen = log.fullscreen.clone();
-	fullscreen.sort_unstable();
-	fullscreen.dedup();
+	// The transient does not take the role: only the parent ever fills the output,
+	// so the single-window invariant holds. Neither asked to be fullscreen.
+	let mut maximized = log.maximized.clone();
+	maximized.sort_unstable();
+	maximized.dedup();
 	assert_eq!(
-		fullscreen,
+		maximized,
 		vec![parent],
-		"more than one surface was fullscreen; the single-window invariant broke"
+		"not only the parent filled the output; the single-window invariant broke"
 	);
 	assert!(
-		!log.fullscreen.contains(&child),
-		"the parented transient became a fullscreen window"
+		log.fullscreen.is_empty(),
+		"a surface that did not ask for it became fullscreen: {:?}",
+		log.fullscreen
+	);
+
+	started.client.shutdown();
+	assert!(started.guard.stop(), "compositor stopped cleanly");
+}
+
+/// The window is fullscreen only while it asks for it, and maximized otherwise.
+///
+/// Toolkits hide controls from a fullscreen window (GTK 3 drops the title bar).
+#[test]
+#[ignore = "requires GPU; native Wayland client asking for fullscreen"]
+fn wayland_window_is_fullscreen_only_on_request() {
+	let mut started = support::start(support::ClientOptions::default());
+	let parent = started.client.surface_id(Target::Parent).expect("parent surface id");
+
+	assert!(
+		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log.maximized.contains(&parent)),
+		"the window was not maximized within {POINTER_TIMEOUT:?}"
+	);
+	thread::sleep(SETTLE);
+	let log = started.client.snapshot();
+	assert!(log.fullscreen.is_empty(), "the window became fullscreen without asking");
+	let maximized = log.maximized.len();
+
+	started.client.command(CommandKind::SetFullscreen(true));
+	assert!(
+		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log.fullscreen.contains(&parent)),
+		"the window did not become fullscreen on request"
+	);
+	assert_eq!(
+		started.client.snapshot().maximized.len(),
+		maximized,
+		"the fullscreen window was maximized too"
+	);
+
+	started.client.command(CommandKind::SetFullscreen(false));
+	assert!(
+		support::wait_log(&started.client, POINTER_TIMEOUT, |log| log.maximized.len() > maximized),
+		"the window was not maximized again after it left fullscreen"
 	);
 
 	started.client.shutdown();

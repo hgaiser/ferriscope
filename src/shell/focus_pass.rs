@@ -14,13 +14,16 @@
 //! the restack of the input window, the Steam UI resize and the root-window
 //! contract.
 
-use std::collections::HashSet;
+use std::{
+	collections::HashSet,
+	sync::atomic::{AtomicBool, Ordering},
+};
 
 use smithay::{
 	desktop::Window,
 	reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::protocol::wl_surface::WlSurface},
 	utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
-	wayland::shell::xdg::ToplevelSurface,
+	wayland::{compositor::with_states, shell::xdg::ToplevelSurface},
 	xwayland::X11Surface,
 };
 
@@ -36,6 +39,31 @@ use crate::shell::OverlayWindow;
 use crate::shell::geometry::root_surface;
 use crate::shell::geometry::window_wl_surface;
 use crate::shell::handlers::seat::FocusTarget;
+
+/// The client's last `xdg_toplevel.set_fullscreen` / `unset_fullscreen`, kept with its surface.
+#[derive(Default)]
+struct FullscreenRequested(AtomicBool);
+
+/// Record whether the client wants `surface` to be fullscreen.
+pub(in crate::shell) fn set_fullscreen_requested(surface: &ToplevelSurface, requested: bool) {
+	with_states(surface.wl_surface(), |states| {
+		states
+			.data_map
+			.get_or_insert_threadsafe(FullscreenRequested::default)
+			.0
+			.store(requested, Ordering::Relaxed);
+	});
+}
+
+/// Whether the client asked for `surface` to be fullscreen.
+fn fullscreen_requested(surface: &ToplevelSurface) -> bool {
+	with_states(surface.wl_surface(), |states| {
+		states
+			.data_map
+			.get::<FullscreenRequested>()
+			.is_some_and(|requested| requested.0.load(Ordering::Relaxed))
+	})
+}
 
 /// What the last pass left behind, so the next one applies only a difference.
 #[derive(Default)]
@@ -151,17 +179,33 @@ impl FerriscopeState {
 		}
 	}
 
-	pub(in crate::shell) fn configure_fullscreen(&mut self, surface: &ToplevelSurface) {
-		// The role holder is told the output size whether or not it ever calls
-		// `set_fullscreen`, so a Wayland toplevel that maps below the output is
-		// sized to fill it.
+	/// Size the role holder to the output and tell it its state.
+	///
+	/// The role holder is told the output size whether or not it asked for one, so
+	/// a Wayland toplevel that maps below the output is sized to fill it. It is
+	/// told it is fullscreen only if it asked for that, as gamescope does
+	/// (`xdg_toplevel_apply_state`, `wlserver.cpp`); otherwise it is maximized. A
+	/// toolkit hides controls from a fullscreen window: GTK 3 drops the title bar,
+	/// where applications such as Lutris keep their menu and search.
+	pub(in crate::shell) fn configure_role_holder(&mut self, surface: &ToplevelSurface) {
+		let (state_on, state_off) = if fullscreen_requested(surface) {
+			(xdg_toplevel::State::Fullscreen, xdg_toplevel::State::Maximized)
+		} else {
+			(xdg_toplevel::State::Maximized, xdg_toplevel::State::Fullscreen)
+		};
 		surface.with_pending_state(|state| {
-			state.states.set(xdg_toplevel::State::Fullscreen);
+			state.states.unset(state_off);
+			state.states.set(state_on);
 			state.states.set(xdg_toplevel::State::Activated);
 			state.size = Some(self.toplevel_size());
 		});
 		Self::set_surface_scale(surface.wl_surface(), self.wayland_scale());
 		surface.send_configure();
+	}
+
+	/// Whether `surface` carries the fullscreen role.
+	pub(in crate::shell) fn holds_role(&self, surface: &ToplevelSurface) -> bool {
+		self.focus.role.as_ref().and_then(Window::toplevel) == Some(surface)
 	}
 
 	/// `MakeFocusDirty()` (`steamcompmgr.cpp:992`).
@@ -341,12 +385,12 @@ impl FerriscopeState {
 		if window.x11_surface().is_none()
 			&& let Some(toplevel) = window.toplevel()
 		{
-			self.configure_fullscreen(toplevel);
+			self.configure_role_holder(toplevel);
 		}
 	}
 
 	/// A window lost the role: it stays mapped but is no longer fullscreen or
-	/// active. The fullscreen state is cleared so only the holder carries it.
+	/// active. Its states are cleared so only the holder carries them.
 	fn leave_role(&mut self, window: &Window) {
 		if !window.alive() {
 			return;
@@ -356,6 +400,7 @@ impl FerriscopeState {
 		} else if let Some(toplevel) = window.toplevel() {
 			toplevel.with_pending_state(|state| {
 				state.states.unset(xdg_toplevel::State::Fullscreen);
+				state.states.unset(xdg_toplevel::State::Maximized);
 				state.states.unset(xdg_toplevel::State::Activated);
 			});
 			toplevel.send_configure();
